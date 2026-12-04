@@ -462,7 +462,7 @@ test('copyImageForSnapshot falls back to canvas when createImageBitmap rejects',
     };
     t.after(() => {
         globalThis.createImageBitmap = originalCreateImageBitmap;
-        globalThis.document.createElement = originalCreateElement;
+        if (globalThis.document) globalThis.document.createElement = originalCreateElement;
     });
 
     const snapshot = await env.exporter.createSnapshot(true);

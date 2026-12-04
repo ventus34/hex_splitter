@@ -507,7 +507,7 @@ test('project save can be cancelled while its database snapshot is pending', asy
     await prepareImageGrid(1, 1);
     await installPicker();
     await page.evaluate(async () => {
-        const { default: Store } = await import('/js/project-store.js?v=1.0.3');
+        const { default: Store } = await import('/js/project-store.js');
         const original = Store.getProjectSnapshot.bind(Store);
         const gate = new Promise(resolve => { window.__releaseProjectSnapshot = resolve; });
         Store.getProjectSnapshot = async () => {

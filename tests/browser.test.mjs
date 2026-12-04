@@ -344,11 +344,11 @@ test('an old pending backup cannot replace a newer durable project revision', as
   await setNumber('#grid-cols', 5);
   await page.locator('#btn-create-grid').click();
   await waitForAsyncPageCondition(page, async () => {
-    const { default: Store } = await import('/js/project-store.js?v=1.0.3');
+    const { default: Store } = await import('/js/project-store.js');
     return (await Store.getLayout())?.grid.columns === 5;
   });
   await page.evaluate(async () => {
-    const { default: Store } = await import('/js/project-store.js?v=1.0.3');
+    const { default: Store } = await import('/js/project-store.js');
     const persisted = await Store.getLayout();
     localStorage.setItem('hexsplitter_project_layout', JSON.stringify({
       ...persisted, grid: { ...persisted.grid, columns: 2 },

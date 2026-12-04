@@ -59,12 +59,12 @@ test('same-origin tabs fence edits, transfer ownership, and export one current r
         await first.locator('#btn-create-grid').click();
         await first.waitForFunction(() => window.gridManager.config.columns === 5);
         await waitForAsyncPageCondition(first, async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             const snapshot = await store.getProjectSnapshot();
             return snapshot.layout?.grid.columns === 5 && snapshot.images.length === 1;
         });
         const firstSnapshot = await first.evaluate(async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             return {
                 owner: window.projectSession.state,
                 canEdit: window.canEditProject(),
@@ -100,7 +100,7 @@ test('same-origin tabs fence edits, transfer ownership, and export one current r
         const archiveBytes = await second.evaluate(async () => Array.from(new Uint8Array(await window.__testDownload.blob.arrayBuffer())));
         const manifest = JSON.parse(await (await JSZip.loadAsync(Buffer.from(archiveBytes))).file('project.json').async('text'));
         assert.equal(manifest.layout.grid.columns, 5, JSON.stringify({ firstSnapshot, messages: { first: first.__consoleMessages, second: second.__consoleMessages }, second: await second.evaluate(async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             return {
                 url: location.href,
                 state: window.projectSession.state,
@@ -138,7 +138,7 @@ test('takeover waits for image removal continuation before persisting the layout
         first.once('dialog', dialog => dialog.accept());
         await first.locator('#btn-reset-project').click();
         await waitForAsyncPageCondition(first, async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             return (await store.getAll()).length === 0;
         });
 
@@ -153,7 +153,7 @@ test('takeover waits for image removal continuation before persisting the layout
             document.getElementById('planner-canvas').dispatchEvent(new CustomEvent('gridchange'));
         }, imageId);
         await waitForAsyncPageCondition(first, async id => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             const layout = await store.getLayout();
             return layout?.cells?.some(cell => cell.imageId === id);
         }, imageId);
@@ -161,7 +161,7 @@ test('takeover waits for image removal continuation before persisting the layout
         const second = await openApp(context);
         await second.waitForFunction(() => window.projectSession.state === 'readonly');
         await first.evaluate(async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             const originalDelete = store.delete.bind(store);
             window.__deleteBarrier = new Promise(resolve => { window.__releaseDelete = resolve; });
             window.__deleteCommitted = false;
@@ -175,7 +175,7 @@ test('takeover waits for image removal continuation before persisting the layout
         await first.locator('.image-item .btn-remove-image').evaluate(button => button.click());
         await first.waitForFunction(() => window.__deleteCommitted);
         const beforeRelease = await first.evaluate(async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             const layout = await store.getLayout();
             return { images: (await store.getAll()).length, imageId: layout?.cells?.[0]?.imageId ?? null };
         });
@@ -190,7 +190,7 @@ test('takeover waits for image removal continuation before persisting the layout
         await first.evaluate(() => window.__releaseDelete());
         await second.waitForFunction(() => window.projectSession?.state === 'owner' && window.canEditProject());
         const committed = await second.evaluate(async () => {
-            const { default: store } = await import('/js/project-store.js?v=1.0.3');
+            const { default: store } = await import('/js/project-store.js');
             const layout = await store.getLayout();
             return { images: (await store.getAll()).length, imageId: layout?.cells?.[0]?.imageId ?? null };
         });
