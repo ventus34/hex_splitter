@@ -86,6 +86,14 @@ class ImageProcessor {
         });
     }
 
+    releaseRotatedCanvas(imgObj) {
+        if (imgObj?.rotatedCanvas) {
+            imgObj.rotatedCanvas.width = 0;
+            imgObj.rotatedCanvas.height = 0;
+            imgObj.rotatedCanvas = null;
+        }
+    }
+
     /**
      * Usuwa grafikę z biblioteki
      */
@@ -95,8 +103,11 @@ class ImageProcessor {
             if (imgObj.src && imgObj.src.startsWith('blob:')) {
                 URL.revokeObjectURL(imgObj.src);
             }
-            imgObj.imgElement.src = '';
-            imgObj.imgElement = null;
+            this.releaseRotatedCanvas(imgObj);
+            if (imgObj.imgElement) {
+                imgObj.imgElement.src = '';
+                imgObj.imgElement = null;
+            }
             this.images.delete(id);
         }
         if (this.activeImageId === id) {
@@ -145,7 +156,7 @@ class ImageProcessor {
 
         // Zaktualizuj buforowany obrócony canvas
         if (targetRotation === 0) {
-            imageObj.rotatedCanvas = null;
+            this.releaseRotatedCanvas(imageObj);
         } else {
             const rad = (targetRotation * Math.PI) / 180;
             const cos = Math.abs(Math.cos(rad));
@@ -162,9 +173,15 @@ class ImageProcessor {
             canvas.height = newHeight;
 
             const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                canvas.width = 0;
+                canvas.height = 0;
+                throw new Error('Canvas rendering is unavailable.');
+            }
             ctx.translate(canvas.width / 2, canvas.height / 2);
             ctx.rotate(rad);
             ctx.drawImage(imageObj.imgElement, -imageObj.width / 2, -imageObj.height / 2);
+            this.releaseRotatedCanvas(imageObj);
             imageObj.rotatedCanvas = canvas;
         }
 
@@ -185,10 +202,16 @@ class ImageProcessor {
      */
     recalculateSingleImageMapping(gridManager) {
         const imageId = this.activeImageId;
-        if (!imageId) return;
+        if (!imageId) {
+            gridManager.clearImageAssignments();
+            return;
+        }
 
         const imageObj = this.getImage(imageId);
-        if (!imageObj) return;
+        if (!imageObj) {
+            gridManager.clearImageAssignments();
+            return;
+        }
 
         const bbox = gridManager.getImageBounds();
         if (bbox.width === 0 || bbox.height === 0) return;

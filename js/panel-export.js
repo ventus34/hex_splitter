@@ -2,7 +2,7 @@ import HexMath from './hex-math.js';
 import { arePanelCellsConnected, resolveGroupCells } from './panel-groups.js';
 
 const MAX_CANVAS_SIDE = 16384;
-const MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
+const MAX_CANVAS_PIXELS = 64 * 1024 * 1024;
 
 function panelError(code, message) {
     const error = new Error(message);

@@ -1,4 +1,4 @@
-import HexMath from './hex-math.js?v=1.0.3';
+import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
 
 class WallPlanner {
@@ -228,7 +228,8 @@ class WallPlanner {
         else {
             this.selectedCellKey = `${target.q},${target.r}`;
             this.hoveredCellKey = this.selectedCellKey;
-            document.getElementById('planner-live-status').textContent = target.label;
+            const liveStatus = document.getElementById('planner-live-status');
+            if (liveStatus) liveStatus.textContent = target.label;
             this.scheduleRender();
         }
         this.revealCell(target);
@@ -279,7 +280,7 @@ class WallPlanner {
                 
                 if (this.interactionMode === 'image') {
                     // Tryb przesuwania obrazu
-                    const imageMode = document.querySelector('input[name="image-mode"]:checked').value;
+                    const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
                     if (imageMode === 'single') {
                         // W trybie jednej grafiki na całą ścianę przeciągamy całą siatkę (o ile jest aktywny obraz)
                         if (this.imageProcessor.activeImageId) {
@@ -346,7 +347,7 @@ class WallPlanner {
                 this.lastMouseX = e.clientX;
                 this.lastMouseY = e.clientY;
 
-                const imageMode = document.querySelector('input[name="image-mode"]:checked').value;
+                const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
                 if (imageMode === 'single') {
                     // Przesuwanie całej grafiki w tle
                     this.gridManager.config.singleImageOffsetX = (this.gridManager.config.singleImageOffsetX || 0) + dx / this.zoom;
@@ -420,7 +421,7 @@ class WallPlanner {
 
                 // Aktualizuj kursor myszy w trybie kadrowania
                 if (this.interactionMode === 'image') {
-                    const imageMode = document.querySelector('input[name="image-mode"]:checked').value;
+                    const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
                     if (imageMode === 'single') {
                         if (this.imageProcessor.activeImageId) {
                             this.canvas.style.cursor = 'grab';
@@ -517,7 +518,7 @@ class WallPlanner {
             e.dataTransfer.dropEffect = 'copy';
             
             const cell = this.getCellAtClientPoint(e.clientX, e.clientY);
-            const newKey = (cell && cell.enabled) ? `${hex.q},${hex.r}` : null;
+            const newKey = (cell && cell.enabled) ? `${cell.q},${cell.r}` : null;
 
             if (this.hoveredCellKey !== newKey) {
                 this.hoveredCellKey = newKey;
@@ -541,7 +542,7 @@ class WallPlanner {
 
             const cell = this.getCellAtClientPoint(e.clientX, e.clientY);
             if (cell && cell.enabled) {
-                const imageMode = document.querySelector('input[name="image-mode"]:checked').value;
+                const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
                 if (imageMode === 'multi') {
                     this.imageProcessor.calculateCellCoverCrop(cell, imageObj, this.gridManager);
                     this.scheduleRender();
@@ -604,7 +605,7 @@ class WallPlanner {
                 scale = imgWidth / bbox.width;
             }
 
-            const zoomFactor = this.gridManager.config.singleImageScale || 1.0;
+            const zoomFactor = imageObj.zoom || this.gridManager.config.singleImageScale || 1.0;
             const effectiveScale = scale / zoomFactor;
 
             const gridWidthPx = bbox.width * effectiveScale;

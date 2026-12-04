@@ -1,6 +1,6 @@
 import {
     PROJECT_LIMITS, PROJECT_SCHEMA_VERSION, inferImageMimeType, validateProjectArchiveMetadata, validateProjectLayout
-} from './project-validation.js?v=1.0.3';
+} from './project-validation.js';
 
 /** Immutable source Blobs are streamed unchanged; only the manifest is encoded. */
 export async function createProjectArchiveEntries(images, layout, { signal } = {}) {

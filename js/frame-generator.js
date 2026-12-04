@@ -1,4 +1,4 @@
-import HexMath from './hex-math.js?v=1.0.3';
+import HexMath from './hex-math.js';
 
 class STLModel {
     constructor(name = "ramka") {

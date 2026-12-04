@@ -1,6 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
-import { i18n } from './i18n.js?v=1.0.3';
+import { i18n } from './i18n.js';
 
 export default class GridEditor {
     constructor({ grid, planner, canEdit, onChange }) {

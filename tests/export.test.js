@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import GridManager from '../js/grid-manager.js';
+import ImageProcessor from '../js/image-processor.js';
 import ExportManager from '../js/export-manager.js';
 import { getPanelGeometry, getPanelRaster, panelFilename } from '../js/panel-export.js';
 import { i18n } from '../js/i18n.js';
@@ -438,4 +439,67 @@ test('cancelling during panel encoding aborts ZIP and releases a late canvas res
     assert.equal(env.encodedCanvases[0].height, 0);
     assert.ok(env.canvases.every(canvas => canvas.width === 0 && canvas.height === 0));
     assert.equal(env.downloads.length, 0);
+});
+
+test('copyImageForSnapshot falls back to canvas when createImageBitmap rejects', async t => {
+    const env = environment(t, { cells: 1 });
+    const originalCreateImageBitmap = globalThis.createImageBitmap;
+    const originalCreateElement = globalThis.document.createElement;
+    const fallbackCanvases = [];
+    globalThis.createImageBitmap = () => Promise.reject(new Error('SVG bitmap unsupported'));
+    globalThis.document.createElement = tag => {
+        if (tag !== 'canvas') return originalCreateElement(tag);
+        const canvas = {
+            width: 0,
+            height: 0,
+            getContext(type) {
+                assert.equal(type, '2d');
+                return { drawImage() {} };
+            }
+        };
+        fallbackCanvases.push(canvas);
+        return canvas;
+    };
+    t.after(() => {
+        globalThis.createImageBitmap = originalCreateImageBitmap;
+        globalThis.document.createElement = originalCreateElement;
+    });
+
+    const snapshot = await env.exporter.createSnapshot(true);
+    assert.equal(fallbackCanvases.length, 1);
+    assert.equal(fallbackCanvases[0].width, 64);
+    assert.equal(fallbackCanvases[0].height, 32);
+    snapshot.dispose();
+    assert.equal(fallbackCanvases[0].width, 0);
+    assert.equal(fallbackCanvases[0].height, 0);
+});
+
+test('createSnapshot uses naturalWidth/naturalHeight and rejects missing or zero-dimension sources', async t => {
+    const env = environment(t, { cells: 1 });
+    env.processor.images.set('fixture', {
+        id: 'fixture',
+        imgElement: { naturalWidth: 120, naturalHeight: 80 }
+    });
+    const snapshot = await env.exporter.createSnapshot(true);
+    assert.equal(snapshot.processor.getImage('fixture').width, 120);
+    assert.equal(snapshot.processor.getImage('fixture').height, 80);
+    snapshot.dispose();
+
+    env.processor.images.set('fixture', { id: 'fixture', imgElement: { width: 0, height: 0 } });
+    await assert.rejects(env.exporter.createSnapshot(true), new RegExp(i18n.t('export_missing_image')));
+
+    env.processor.images.set('fixture', { id: 'fixture', imgElement: null });
+    await assert.rejects(env.exporter.createSnapshot(true), new RegExp(i18n.t('export_missing_image')));
+});
+
+test('recalculateSingleImageMapping clears stale cell.imageId when activeImageId is null', async t => {
+    const env = environment(t, { cells: 2 });
+    const processor = new ImageProcessor();
+    processor.activeImageId = null;
+    processor.recalculateSingleImageMapping(env.grid);
+    assert.ok(env.grid.getAllCells().every(cell => cell.imageId === null));
+
+    const exporter = new ExportManager(env.grid, processor);
+    await exporter.exportHexesZip();
+    assert.equal(env.alerts[0], i18n.t('alert_no_images'));
 });

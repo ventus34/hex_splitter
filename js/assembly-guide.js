@@ -1,6 +1,6 @@
 import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
-import { i18n } from './i18n.js?v=1.0.3';
+import { i18n } from './i18n.js';
 import { cellKey } from './grid-topology.js';
 
 const ROW_RENDER_BUDGET_MS = 7;

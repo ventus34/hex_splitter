@@ -1,6 +1,6 @@
-import HexMath from './hex-math.js?v=1.0.3';
-import FrameGenerator from './frame-generator.js?v=1.0.3';
-import { parseBoundedNumber } from './project-validation.js?v=1.0.3';
+import HexMath from './hex-math.js';
+import FrameGenerator from './frame-generator.js';
+import { parseBoundedNumber } from './project-validation.js';
 
 class PreviewRenderer {
     constructor(canvasId, gridManager, imageProcessor) {

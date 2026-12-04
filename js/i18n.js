@@ -446,7 +446,7 @@ class I18nManager {
         // Translate all elements with data-i18n
         document.querySelectorAll('[data-i18n]').forEach(el => {
             const key = el.dataset.i18n;
-            el.innerHTML = this.t(key);
+            el.textContent = this.t(key);
         });
 
         // Translate placeholders/titles if they have data-i18n-attr

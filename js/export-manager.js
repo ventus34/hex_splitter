@@ -1,15 +1,15 @@
-import { getTileRaster } from './image-processor.js?v=1.0.3';
-import FrameGenerator from './frame-generator.js?v=1.0.3';
-import { openArchiveOutput } from './archive-output.js?v=1.0.3';
-import ZipWriter from './zip-writer.js?v=1.0.3';
-import { i18n } from './i18n.js?v=1.0.3';
-import { parseBoundedNumber } from './project-validation.js';
+import { getTileRaster } from './image-processor.js';
+import FrameGenerator from './frame-generator.js';
+import { openArchiveOutput } from './archive-output.js';
+import ZipWriter from './zip-writer.js';
+import { i18n } from './i18n.js';
+import { parseBoundedNumber, PROJECT_LIMITS } from './project-validation.js';
 import { validatePanelExport, resolveGroupCells } from './panel-groups.js';
 import { getPanelGeometry, getPanelRaster, panelFilename, renderPanelCanvas } from './panel-export.js';
 
 const MAX_EXPORT_BYTES = 256 * 1024 * 1024;
-const MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
-const MAX_SOURCE_PIXELS = 64 * 1024 * 1024;
+const MAX_CANVAS_PIXELS = 64 * 1024 * 1024;
+const MAX_SOURCE_PIXELS = PROJECT_LIMITS.maxTotalImagePixels;
 const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
 const numericInput = (id, fallback, min, max) => parseBoundedNumber(document.getElementById(id)?.value, fallback, min, max);
 
@@ -40,18 +40,24 @@ function waitWithSignal(promise, signal) {
     });
 }
 
-function copyImageForSnapshot(source, width, height) {
-    if (typeof createImageBitmap === 'function') return createImageBitmap(source);
+async function copyImageForSnapshot(source, width, height) {
+    if (typeof createImageBitmap === 'function') {
+        try {
+            return await createImageBitmap(source);
+        } catch {
+            // Some sources (such as SVG HTMLImageElements) may not support createImageBitmap directly.
+        }
+    }
     const canvas = typeof OffscreenCanvas === 'function'
         ? new OffscreenCanvas(width, height)
         : typeof document !== 'undefined' ? document.createElement('canvas') : null;
-    if (!canvas) return Promise.reject(new Error('Image snapshots are not supported in this browser.'));
+    if (!canvas) throw new Error('Image snapshots are not supported in this browser.');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d');
-    if (!context) return Promise.reject(new Error('Image snapshots are not supported in this browser.'));
+    if (!context) throw new Error('Image snapshots are not supported in this browser.');
     context.drawImage(source, 0, 0, width, height);
-    return Promise.resolve(canvas);
+    return canvas;
 }
 
 function releaseSnapshotImage(image) {
@@ -115,7 +121,12 @@ class ExportManager {
                 const image = this.imageProcessor.getImage(id);
                 if (!image) throw new Error(i18n.t('export_missing_image'));
                 const source = this.imageProcessor.getRotatedCanvasOrImage(image);
-                const width = source.width, height = source.height;
+                if (!source) throw new Error(i18n.t('export_missing_image'));
+                const width = source.naturalWidth || source.width || image.width;
+                const height = source.naturalHeight || source.height || image.height;
+                if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+                    throw new Error(i18n.t('export_missing_image'));
+                }
                 sourcePixels += width * height;
                 if (!Number.isFinite(sourcePixels) || sourcePixels > MAX_SOURCE_PIXELS) throw new Error(i18n.t('export_too_large'));
                 sources.push({ id, image, source, width, height });
@@ -135,7 +146,7 @@ class ExportManager {
                 releaseSnapshotImage(bitmap);
                 throw abortError(signal?.reason);
             }
-            images.set(id, { ...image, imgElement: bitmap, rotatedCanvas: null, width, height });
+            images.set(id, { ...image, imgElement: bitmap, rotatedCanvas: null, rotation: 0, width, height });
         }));
         let copies;
         try { copies = await waitWithSignal(copyPromise, signal); }
@@ -323,6 +334,7 @@ class ExportManager {
                         output = document.createElement('canvas');
                         output.width = canvas.width; output.height = canvas.height;
                         const ctx = output.getContext('2d');
+                        if (!ctx) throw new Error(i18n.t('export_too_large'));
                         ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, output.width, output.height); ctx.drawImage(canvas, 0, 0);
                     }
                     const blob = await new Promise(resolve => output.toBlob(resolve, format === 'jpg' ? 'image/jpeg' : 'image/png', grid.config.exportQuality));
@@ -377,7 +389,7 @@ class ExportManager {
     async exportFrameSTL() {
         if (!document.getElementById('frame-enable').checked) { alert(i18n.t('alert_frames_disabled')); return; }
         const type = document.getElementById('frame-type').value;
-        const width = numericInput('frame-width', 2, 0, 50);
+        const width = numericInput('frame-width', 2, 1, 50);
         const clearance = numericInput('frame-clearance', 0.2, 0, 5);
         const height = numericInput('frame-height', 10, 1, 100);
         const base = numericInput('frame-sleeve-base', 1.2, 0.4, 20);

@@ -1,15 +1,15 @@
-import HexMath from './hex-math.js?v=1.0.3';
+import HexMath from './hex-math.js';
 import GridEditor from './grid-editor.js';
 import AssemblyGuide from './assembly-guide.js';
 import { createPresetBlob, readPresetFile } from './project-preset.js';
-import GridManager from './grid-manager.js?v=1.0.3';
-import ImageProcessor from './image-processor.js?v=1.0.3';
-import WallPlanner from './wall-planner.js?v=1.0.3';
-import PreviewRenderer from './preview-renderer.js?v=1.0.3';
-import ExportManager from './export-manager.js?v=1.0.3';
-import { i18n } from './i18n.js?v=1.0.3';
-import DBStore from './project-store.js?v=1.0.3';
-import ProjectSession from './project-session.js?v=1.0.3';
+import GridManager from './grid-manager.js';
+import ImageProcessor from './image-processor.js';
+import WallPlanner from './wall-planner.js';
+import PreviewRenderer from './preview-renderer.js';
+import ExportManager from './export-manager.js';
+import { i18n } from './i18n.js';
+import DBStore from './project-store.js';
+import ProjectSession from './project-session.js';
 import HistoryController from './history-controller.js';
 import PanelController from './panel-controller.js';
 import { defaultPanelExport, reconcilePanelGroups } from './panel-groups.js';
@@ -23,7 +23,7 @@ import {
     parseBoundedNumber,
     validateProjectArchiveMetadata,
     validateProjectLayout
-} from './project-validation.js?v=1.0.3';
+} from './project-validation.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     let projectSession = null;
@@ -751,7 +751,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     fileInput.addEventListener('change', async () => {
         if (fileInput.files.length > 0) {
-            await handleImageFiles(fileInput.files);
+            const files = Array.from(fileInput.files);
+            fileInput.value = '';
+            await handleImageFiles(files);
         }
     });
 
@@ -848,6 +850,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                         if (cell.imageId === imageObj.id) {
                             cell.imageId = null;
                             cell.cropRegion = null;
+                            cell.groupId = null;
+                            cell.groupShiftX = null;
+                            cell.groupShiftY = null;
+                            cell.groupZoom = null;
                         }
                     });
                 }
@@ -894,6 +900,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const rotLabel = document.createElement('span');
         rotLabel.className = 'control-label';
+        rotLabel.dataset.i18n = 'image_rotation';
         rotLabel.textContent = i18n.t('image_rotation');
 
         const rotInputContainer = document.createElement('div');
@@ -1003,6 +1010,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         const zoomLabel = document.createElement('span');
         zoomLabel.className = 'control-label';
+        zoomLabel.dataset.i18n = 'image_zoom';
         zoomLabel.textContent = i18n.t('image_zoom');
 
         const zoomInputContainer = document.createElement('div');
@@ -1067,6 +1075,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (valSingleImageZoom) {
                         valSingleImageZoom.value = intVal;
                     }
+                    gridManager.config.singleImageScale = imageObj.zoom;
                     imageProcessor.recalculateSingleImageMapping(gridManager);
                 } else if (getActiveImageMode() === 'multi') {
                     gridManager.getAllCells().forEach(cell => {
@@ -1651,9 +1660,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!item) continue;
             item.querySelectorAll('.rotation-number-input, .image-rotation-slider').forEach(input => { input.value = image.rotation ?? 0; });
             item.querySelectorAll('.zoom-number-input, .image-zoom-slider').forEach(input => { input.value = Math.round((image.zoom ?? 1) * 100); });
-            const source = imageProcessor.getRotatedCanvasOrImage(image);
+            const displayW = image.rotatedCanvas ? image.rotatedCanvas.width : image.width;
+            const displayH = image.rotatedCanvas ? image.rotatedCanvas.height : image.height;
             const label = item.querySelector('.image-resolution');
-            if (label) label.textContent = `${source.width}x${source.height} px`;
+            if (label) label.textContent = `${displayW}x${displayH} px`;
         }
     }
 

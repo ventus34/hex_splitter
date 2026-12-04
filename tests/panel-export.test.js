@@ -125,3 +125,18 @@ test('all six neighbor directions use the requested edge gap at both parities', 
         }
     }
 });
+
+test('default-size 2x2 panel at hexSize=100 and 300 DPI fits within canvas limits while extreme sizes still fail', () => {
+    const grid = new GridManager();
+    grid.updateConfig({ columns: 4, rows: 3, hexSize: 100, dpi: 300, gap: 2 });
+    const cells = [grid.getCell(0, 0), grid.getCell(0, 1), grid.getCell(1, 0), grid.getCell(1, 1)];
+    const group = { id: 'panel_default', cells: cells.map(({ q, r }) => ({ q, r })) };
+    const geometry = getPanelGeometry(group, grid, 0);
+    const raster = getPanelRaster(geometry, grid);
+    assert.ok(raster.width * raster.height > 16 * 1024 * 1024);
+    assert.ok(raster.width * raster.height <= 64 * 1024 * 1024);
+
+    grid.updateConfig({ hexSize: 500, dpi: 1200 });
+    const extremeGeometry = getPanelGeometry(group, grid, 0);
+    assert.throws(() => getPanelRaster(extremeGeometry, grid), { code: 'PANEL_EXPORT_TOO_LARGE' });
+});

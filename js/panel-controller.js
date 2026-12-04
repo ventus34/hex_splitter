@@ -1,5 +1,5 @@
-import HexMath from './hex-math.js?v=1.0.3';
-import { i18n } from './i18n.js?v=1.0.3';
+import HexMath from './hex-math.js';
+import { i18n } from './i18n.js';
 import { upsertPanelGroup, removePanelGroup } from './panel-groups.js';
 import { getPanelGeometry } from './panel-export.js';
 
