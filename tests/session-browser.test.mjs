@@ -113,7 +113,10 @@ test('same-origin tabs fence edits, transfer ownership, and export one current r
         assert.equal(manifest.images.length, 1);
 
         await second.bringToFront();
-        await second.locator('#btn-take-over-project').click();
+        await Promise.all([
+            second.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+            second.locator('#btn-take-over-project').click()
+        ]);
         await second.waitForFunction(() => window.projectSession?.state === 'owner' && window.canEditProject());
         await first.waitForFunction(() => window.projectSession?.state === 'readonly' && !window.canEditProject());
         await second.waitForFunction(() => window.gridManager.config.columns === 5 && window.imageProcessor.getAllImages().length === 1);
@@ -121,7 +124,10 @@ test('same-origin tabs fence edits, transfer ownership, and export one current r
         assert.equal(await second.locator('#grid-cols').isDisabled(), false);
 
         await first.bringToFront();
-        await first.locator('#btn-take-over-project').click();
+        await Promise.all([
+            first.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+            first.locator('#btn-take-over-project').click()
+        ]);
         await first.waitForFunction(() => window.projectSession?.state === 'owner' && window.canEditProject());
         await second.waitForFunction(() => window.projectSession?.state === 'readonly' && !window.canEditProject());
         await first.waitForFunction(() => window.gridManager.config.columns === 5 && window.imageProcessor.getAllImages().length === 1);
@@ -187,7 +193,10 @@ test('takeover waits for image removal continuation before persisting the layout
         await second.waitForFunction(() => window.projectSession.state === 'taking-over');
         assert.equal(await second.evaluate(() => window.canEditProject()), false, 'takeover completed while an image operation was pending');
 
-        await first.evaluate(() => window.__releaseDelete());
+        await Promise.all([
+            second.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+            first.evaluate(() => window.__releaseDelete())
+        ]);
         await second.waitForFunction(() => window.projectSession?.state === 'owner' && window.canEditProject());
         const committed = await second.evaluate(async () => {
             const { default: store } = await import('/js/project-store.js');
