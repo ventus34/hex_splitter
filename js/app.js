@@ -324,7 +324,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (topology || remapImages) refreshImageMapping();
             refreshGridViews();
             saveProjectState();
-        }
+        },
+        onDownloadHex: cell => exporter.exportSingleHex(cell)
     });
 
     function resetGridFromInputs() {
@@ -446,6 +447,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (mode === 'single') imageProcessor.recalculateSingleImageMapping(gridManager);
         else if (mode === 'multi') imageProcessor.recalculateMultiImageMapping(gridManager);
         else recalculateAllGroupsMapping();
+        gridEditor.refresh();
     }
 
     function refreshGridViews() {
@@ -1274,6 +1276,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Nasłuchiwanie zmian siatki z canvasa
     document.getElementById('planner-canvas').addEventListener('gridchange', () => {
         preview.scheduleRender();
+        gridEditor.refresh();
+        panelController.refresh();
         saveProjectState();
     });
 

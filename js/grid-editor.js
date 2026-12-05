@@ -4,11 +4,12 @@ import { getCellSideCutDepth, oppositeSide, withSideCutDepth } from './corner-se
 import { i18n } from './i18n.js';
 
 export default class GridEditor {
-    constructor({ grid, planner, canEdit, onChange }) {
+    constructor({ grid, planner, canEdit, onChange, onDownloadHex }) {
         this.grid = grid;
         this.planner = planner;
         this.canEdit = canEdit;
         this.onChange = onChange;
+        this.onDownloadHex = onDownloadHex;
         this.candidates = new Map();
         this.selected = null;
         this.root = document.getElementById('hex-editor');
@@ -17,6 +18,7 @@ export default class GridEditor {
         this.neighbors = document.getElementById('hex-neighbor-actions');
         this.details = document.getElementById('hex-shape-editor');
         this.firstButton = document.getElementById('btn-first-hex');
+        this.downloadButton = document.getElementById('btn-download-hex');
         this.removeButton = document.getElementById('btn-remove-hex');
         this.shapeMode = document.getElementById('hex-shape-mode');
         this.halfField = document.getElementById('hex-half-side-field');
@@ -46,6 +48,9 @@ export default class GridEditor {
         this.depths = [...this.cuts.querySelectorAll('input')];
         this.firstButton.addEventListener('click', () => {
             if (this.grid.cells.size === 0 && this.add(0, 0)) this.planner.canvas.focus();
+        });
+        this.downloadButton?.addEventListener('click', () => {
+            if (this.selected) this.onDownloadHex?.(this.selected);
         });
         this.removeButton.addEventListener('click', () => this.remove());
         this.applyButton.addEventListener('click', () => this.applyShape());
@@ -95,6 +100,9 @@ export default class GridEditor {
         this.candidates = new Map();
         if (!this.selected) return;
 
+        if (this.downloadButton) {
+            this.downloadButton.disabled = !this.selected.imageId || !this.onDownloadHex;
+        }
         this.title.textContent = i18n.t('selected_hex', { code: this.selected.label });
         const neighbors = this.grid.getAvailableNeighbors(this.selected);
         this.candidates = new Map(neighbors.map(cell => [cellKey(cell.q, cell.r), cell]));

@@ -1,7 +1,7 @@
 import HexMath from './hex-math.js';
 import { i18n } from './i18n.js';
 import { upsertPanelGroup, removePanelGroup } from './panel-groups.js';
-import { getPanelGeometry } from './panel-export.js';
+import { getPanelGeometry, getPanelRaster } from './panel-export.js';
 
 const COLORS = ['#ffbf47', '#f575be', '#a2dc54', '#ba91ff', '#ff9275', '#75d9ed'];
 const keyOf = cell => `${cell.q},${cell.r}`;
@@ -187,22 +187,36 @@ export default class PanelController {
                 const cells = group.cells.map(({ q, r }) => this.grid.getCell(q, r)).filter(Boolean)
                     .sort((a, b) => a.col - b.col || a.row - b.row);
                 let dimensions = '';
+                let canDownload = false;
                 try {
-                    const { bbox } = getPanelGeometry(group, this.grid, state.gapMm);
-                    dimensions = ` · ${bbox.width.toFixed(2)} × ${bbox.height.toFixed(2)} mm`;
-                } catch { /* A pending grid change will reconcile invalid groups. */ }
+                    const geometry = getPanelGeometry(group, this.grid, state.gapMm);
+                    dimensions = ` · ${geometry.bbox.width.toFixed(2)} × ${geometry.bbox.height.toFixed(2)} mm`;
+                    const processor = this.exporter?.imageProcessor;
+                    const hasImages = Boolean(processor) && cells.length === group.cells.length && cells.every(cell => {
+                        const image = cell?.imageId && processor.getImage(cell.imageId);
+                        return Boolean(image && processor.getRotatedCanvasOrImage(image));
+                    });
+                    if (hasImages) {
+                        getPanelRaster(geometry, this.grid);
+                        canDownload = Boolean(this.exporter?.exportSingleGroup);
+                    }
+                } catch { /* A pending grid change or oversized raster disables download. */ }
                 detail.textContent = cells.map(cell => cell.label).join(', ') + dimensions;
                 summary.append(title, detail);
                 const actions = document.createElement('div');
                 actions.className = 'panel-group-actions';
-                for (const [action, handler] of [['edit', () => this.edit(group.id)], ['delete', () => this.remove(group.id)]]) {
+                for (const [action, handler, disabled] of [
+                    ['download', () => this.exporter?.exportSingleGroup(group.id), !canDownload],
+                    ['edit', () => this.edit(group.id), !this.canEdit()],
+                    ['delete', () => this.remove(group.id), !this.canEdit()]
+                ]) {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'btn btn-secondary btn-sm';
                     button.dataset.action = action;
                     button.textContent = i18n.t(`panel_${action}`);
                     button.setAttribute('aria-label', `${button.textContent}: ${title.textContent}`);
-                    button.disabled = !this.canEdit();
+                    button.disabled = disabled;
                     button.addEventListener('click', handler);
                     actions.append(button);
                 }
