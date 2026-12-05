@@ -118,7 +118,7 @@ test('preview with gaps hidden draws a cut tile and its image at the same positi
         const { gridManager: grid, imageProcessor, preview } = window;
         grid.updateConfig({ gap: 50 });
         const target = grid.getAllCells().find(cell => cell.label === 'D2');
-        grid.setCellShape(target, { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] });
+        grid.setCellShape(target, { kind: 'half', side: 0 });
         const source = document.createElement('canvas');
         source.width = source.height = 40;
         const ctx = source.getContext('2d');

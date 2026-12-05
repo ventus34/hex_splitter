@@ -212,6 +212,7 @@ class PreviewRenderer {
 
             const shift = HexMath.getGapTranslation(cell, this.gridManager.config, gap);
             const vertices = this.gridManager.getCellVertices(cell).map(v => this.worldToScreen(v.x + shift.x, v.y + shift.y));
+            if (!vertices.length) return;
 
             drawCtx.save();
             

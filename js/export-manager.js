@@ -304,9 +304,13 @@ class ExportManager {
                 catch (error) { console.error('Could not abort export output:', error); }
             }
             if (this.activeJob === job) {
+                await this.imageProcessor?.ensureImagesReady?.();
                 this.showProgress(false);
                 this.activeJob = null;
                 this.busy = false;
+                if (typeof document?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+                    document.dispatchEvent(new CustomEvent('exportcomplete'));
+                }
             }
         }
     }
@@ -347,6 +351,34 @@ class ExportManager {
         });
     }
 
+    getGroupsExportError(grid = this.gridManager, processor = this.imageProcessor) {
+        const panelExport = grid.panelExport;
+        if (!panelExport?.groups?.length) return 'alert_no_groups';
+        try { validatePanelExport(panelExport, grid.config, grid.getAllCells()); }
+        catch { return 'export_panel_invalid'; }
+        for (const group of panelExport.groups) {
+            const cells = resolveGroupCells(group, grid);
+            const hasValidImages = cells.every(cell => {
+                const image = cell?.imageId && processor?.getImage(cell.imageId);
+                if (!image) return false;
+                const source = processor.getRotatedCanvasOrImage(image);
+                const width = source?.naturalWidth || source?.width || image.width;
+                const height = source?.naturalHeight || source?.height || image.height;
+                return Boolean(source) && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
+            });
+            if (!hasValidImages) return 'export_missing_image';
+            try { getPanelRaster(getPanelGeometry(group, grid, panelExport.gapMm), grid); }
+            catch (error) {
+                return error.code === 'PANEL_EXPORT_TOO_LARGE' ? 'export_too_large' : 'export_panel_invalid';
+            }
+        }
+        return null;
+    }
+
+    canExportGroups() {
+        return this.getGroupsExportError() === null;
+    }
+
     async exportGroupsZip() {
         if (!this.gridManager.panelExport?.groups.length) {
             alert(i18n.t('alert_no_groups'));
@@ -362,15 +394,9 @@ class ExportManager {
                 }
             }),
             selectEntries: snapshot => snapshot.grid.panelExport.groups,
-            preflight: (groups, grid) => {
-                for (const group of groups) {
-                    const cells = resolveGroupCells(group, grid);
-                    if (cells.some(cell => !cell.imageId)) throw new Error(i18n.t('export_missing_image'));
-                    try { getPanelRaster(getPanelGeometry(group, grid, grid.panelExport.gapMm), grid); }
-                    catch (error) {
-                        throw new Error(i18n.t(error.code === 'PANEL_EXPORT_TOO_LARGE' ? 'export_too_large' : 'export_panel_invalid'));
-                    }
-                }
+            preflight: (_groups, grid) => {
+                const errorKey = this.getGroupsExportError(grid, this.imageProcessor);
+                if (errorKey) throw new Error(i18n.t(errorKey));
             },
             generate: async (group, grid, processor) => {
                 const geometry = getPanelGeometry(group, grid, grid.panelExport.gapMm);

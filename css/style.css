@@ -776,12 +776,17 @@ body {
     user-select: none;
 }
 
+.btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
 .btn-primary {
     background: var(--accent-1);
     color: #102238;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
     background: #a8ccef;
 }
 
@@ -791,7 +796,7 @@ body {
     border-color: var(--border);
 }
 
-.btn-secondary:hover {
+.btn-secondary:hover:not(:disabled) {
     background-color: var(--border);
 }
 
@@ -801,7 +806,7 @@ body {
     color: #ff5252;
 }
 
-.btn-danger-outline:hover {
+.btn-danger-outline:hover:not(:disabled) {
     background-color: rgba(255, 23, 68, 0.1);
     border-color: var(--danger);
 }
@@ -1485,7 +1490,7 @@ body {
     border: 0;
     min-inline-size: 0;
     display: grid;
-    grid-template-columns: repeat(6, minmax(31px, 48px));
+    grid-template-columns: repeat(6, minmax(46px, 64px));
     gap: 4px;
 }
 
@@ -1554,7 +1559,7 @@ body {
     }
 
     #hex-cut-depths {
-        grid-template-columns: repeat(3, minmax(38px, 55px));
+        grid-template-columns: repeat(3, minmax(48px, 72px));
     }
 
     .instructions-table {

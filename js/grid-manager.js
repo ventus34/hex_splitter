@@ -237,7 +237,7 @@ class GridManager {
         for (const cell of cells ?? []) {
             const shift = HexMath.getGapTranslation(cell, this.config, gap);
             // A manual cut masks the image without changing its coordinate system.
-            const polygon = forImage && cell.shape?.kind === 'cuts'
+            const polygon = forImage && (cell.shape?.kind === 'cuts' || cell.shape?.kind === 'half')
                 ? HexMath.getCellVertices({ ...cell, shape: { kind: 'full' } }, this.config)
                 : this.getCellVertices(cell);
             for (const point of polygon) {

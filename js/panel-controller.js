@@ -23,6 +23,7 @@ export default class PanelController {
         this.status = document.getElementById('panel-selection-status');
         this.message = document.getElementById('panel-group-message');
         this.saveButton = document.getElementById('btn-panel-save');
+        this.exportButton = document.getElementById('btn-export-groups');
         this.modeButtons = {
             grid: document.getElementById('btn-mode-grid'),
             image: document.getElementById('btn-mode-image'),
@@ -53,10 +54,11 @@ export default class PanelController {
         };
         this.gapInput?.addEventListener('input', () => updateGap(false));
         this.gapInput?.addEventListener('change', () => updateGap(true));
-        document.getElementById('btn-export-groups')?.addEventListener('click', () => {
+        this.exportButton?.addEventListener('click', () => {
             this.exporter.exportGroupsZip();
         });
         document.addEventListener('languagechange', () => this.refresh());
+        this.refresh();
     }
 
     setMode(mode) {
@@ -207,6 +209,11 @@ export default class PanelController {
                 row.append(summary, actions);
                 this.list.append(row);
             });
+        }
+        if (this.exportButton && typeof this.exporter?.getGroupsExportError === 'function') {
+            const errorKey = this.exporter.getGroupsExportError();
+            this.exportButton.disabled = errorKey !== null;
+            this.exportButton.title = errorKey ? i18n.t(errorKey) : '';
         }
         this.planner.scheduleRender();
     }

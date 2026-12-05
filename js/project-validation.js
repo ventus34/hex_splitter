@@ -5,7 +5,7 @@ import {
     getGridExtent, isGridExtentValid, starterCoordinates, toOffset
 } from './grid-topology.js';
 
-export const PROJECT_SCHEMA_VERSION = 3;
+export const PROJECT_SCHEMA_VERSION = 4;
 export const PROJECT_LAYOUT_RECORD_ID = '__hexsplitter_project_layout__';
 export const PROJECT_LIMITS = Object.freeze({
     maxArchiveBytes: 250 * 1024 * 1024,
@@ -75,7 +75,7 @@ export async function normalizeProjectImageBlob(blob, mimeType, name = '') {
     return new Blob([blob], { type: inferred });
 }
 
-export function validateProjectLayout(layout) {
+export function validateProjectLayout(layout, { percentCuts = false } = {}) {
     requireCondition(isRecord(layout), 'Projekt nie zawiera poprawnego układu.');
     requireCondition(isRecord(layout.grid), 'Projekt nie zawiera konfiguracji siatki.');
 
@@ -150,6 +150,7 @@ export function validateProjectLayout(layout) {
     }
 
     const orientation = grid.orientation ?? 'flat-top';
+    const hexSize = grid.hexSize ?? 100;
     if (explicitGrid) {
         requireCondition(Array.isArray(layout.cells) && isGridExtentValid(getGridExtent(cells, orientation)),
             'Siatka w projekcie przekracza dozwolone wymiary.');
@@ -157,12 +158,31 @@ export function validateProjectLayout(layout) {
             requireCondition(cell.enabled !== false && isRecord(cell.shape), 'Niepoprawny kształt heksa.');
             if (cell.shape.kind === 'cuts') {
                 const depths = cell.shape.depths;
-                requireCondition(Array.isArray(depths) && depths.length === 6 &&
-                    [...depths].every(depth => Number.isInteger(depth) && depth >= 0 && depth < 100) &&
-                    depths.some(Boolean), 'Niepoprawna głębokość cięcia heksa.');
-                requireCondition(HexMath.getCellVertices(cell, { hexSize: 100, gap: 2, ...grid, orientation }).length >= 3,
+                if (percentCuts) {
+                    requireCondition(Array.isArray(depths) && depths.length === 6 &&
+                        [...depths].every(depth => Number.isInteger(depth) && depth >= 0 && depth < 100) &&
+                        depths.some(Boolean), 'Niepoprawna głębokość cięcia heksa.');
+                    const halfSide = depths.indexOf(50);
+                    if (halfSide !== -1 && depths.filter(Boolean).length === 1) {
+                        cell.shape = { kind: 'half', side: halfSide };
+                    } else {
+                        cell.shape = {
+                            kind: 'cuts',
+                            depths: depths.map(depth => Math.round(depth * Math.sqrt(3) * hexSize / 100 * 1000) / 1000)
+                        };
+                    }
+                } else {
+                    requireCondition(Array.isArray(depths) && depths.length === 6 &&
+                        [...depths].every(depth => isFiniteNumber(depth) && depth >= 0 && depth < 1000) &&
+                        depths.some(Boolean), 'Niepoprawna głębokość cięcia heksa.');
+                    cell.shape = { kind: 'cuts', depths: depths.slice() };
+                }
+                requireCondition(HexMath.getCellVertices(cell, { hexSize, gap: 2, ...grid, orientation }).length >= 3,
                     'Cięcia usuwają cały heks.');
-                cell.shape = { kind: 'cuts', depths: depths.slice() };
+            } else if (cell.shape.kind === 'half') {
+                const side = cell.shape.side;
+                requireCondition(Number.isInteger(side) && side >= 0 && side <= 5, 'Niepoprawny bok cięcia heksa.');
+                cell.shape = { kind: 'half', side };
             } else {
                 requireCondition(['legacy', 'full'].includes(cell.shape.kind), 'Nieznany kształt heksa.');
                 if (cell.shape.kind === 'legacy') {
@@ -226,15 +246,15 @@ export function validateProjectLayout(layout) {
 export function validateProjectArchiveMetadata(projectData, zip, archiveSize = 0) {
     requireCondition(isRecord(projectData), 'Plik projektu nie zawiera poprawnych danych.');
     const version = projectData.schemaVersion;
-    requireCondition(version === undefined || version === 2 || version === PROJECT_SCHEMA_VERSION,
+    requireCondition(version === undefined || version === 2 || version === 3 || version === PROJECT_SCHEMA_VERSION,
         'Ta wersja formatu projektu nie jest obsługiwana.');
     requireCondition(Array.isArray(projectData.images) && projectData.images.length <= PROJECT_LIMITS.maxImages,
         'Projekt zawiera zbyt wiele obrazów.');
     requireCondition(archiveSize <= PROJECT_LIMITS.maxArchiveBytes, 'Plik projektu jest zbyt duży.');
-    if (version === PROJECT_SCHEMA_VERSION) {
+    if (version === 3 || version === PROJECT_SCHEMA_VERSION) {
         requireCondition(projectData.layout?.grid?.topology === 'explicit', 'Projekt nie zawiera jawnego układu siatki.');
     }
-    const layout = validateProjectLayout(projectData.layout);
+    const layout = validateProjectLayout(projectData.layout, { percentCuts: version === 3 });
 
     let uncompressedBytes = 0;
     for (const [name, entry] of Object.entries(zip.files)) {

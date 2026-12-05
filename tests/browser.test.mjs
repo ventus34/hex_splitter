@@ -372,10 +372,10 @@ test('canvas neighbor, manual shape, guide and full project share the explicit l
   await page.locator('#hex-shape-editor summary').click();
   await page.locator('#hex-shape-mode').selectOption('cuts');
   const fields = page.locator('#hex-cut-depths input');
-  await fields.nth(0).fill('50');
-  await fields.nth(3).fill('50');
+  await fields.nth(0).fill('100');
+  await fields.nth(3).fill('80');
   assert.ok(await page.locator('#btn-apply-hex-shape').isDisabled());
-  await fields.nth(3).fill('18');
+  await fields.nth(3).fill('18.5');
   await page.locator('#btn-apply-hex-shape').click();
   assert.deepEqual(await page.evaluate(() => window.gridManager.getCell(0, 0).cropRegion), oldCrop);
   await page.locator('#hex-shape-editor summary').click();
@@ -405,18 +405,18 @@ test('canvas neighbor, manual shape, guide and full project share the explicit l
     return `${width.toFixed(1)} × ${height.toFixed(1)} mm`;
   });
   assert.ok((await row.textContent()).includes(dimensions));
-  assert.match(await row.textContent(), /side 1 \(50%\)/);
-  assert.match(await row.textContent(), /side 4 \(18%\)/);
+  assert.match(await row.textContent(), /side 1 \(100 mm\)/);
+  assert.match(await row.textContent(), /side 4 \(18\.5 mm\)/);
 
   await captureDownloads();
   const backup = await downloadBytes('#btn-save-project');
   const archive = await readZip(backup.bytes);
   const manifest = JSON.parse(await archive.file('project.json').async('text'));
-  assert.equal(manifest.schemaVersion, 3);
+  assert.equal(manifest.schemaVersion, 4);
   assert.equal(manifest.layout.cells.length, 13);
   await importProject('shapes.hexproj', backup.bytes);
   await page.waitForFunction(() => window.canEditProject?.() && window.gridManager.cells.size === 13);
-  assert.deepEqual(await page.evaluate(() => window.gridManager.getCell(0, 0).shape.depths), [50, 0, 0, 18, 0, 0]);
+  assert.deepEqual(await page.evaluate(() => window.gridManager.getCell(0, 0).shape.depths), [100, 0, 0, 18.5, 0, 0]);
   assert.equal(await page.evaluate(() => window.imageProcessor.getAllImages().length), 1);
 });
 

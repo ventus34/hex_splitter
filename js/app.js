@@ -1560,6 +1560,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         await exporter.exportHexesZip();
     });
 
+    document.addEventListener('exportcomplete', () => {
+        planner.scheduleRender();
+        preview.scheduleRender();
+    });
+
     // Eksport ramki jako STL
     document.getElementById('btn-export-frame-stl')?.addEventListener('click', async () => {
         await exporter.exportFrameSTL();
@@ -1730,6 +1735,9 @@ document.addEventListener('DOMContentLoaded', async () => {
                             img.onerror = () => { clearTimeout(timeout); reject(new Error(`Nie można odczytać obrazu ${saved.name || saved.id}.`)); };
                             img.src = url;
                         });
+                        if (typeof img.decode === 'function') {
+                            try { await img.decode(); } catch {}
+                        }
                         const width = img.naturalWidth || img.width;
                         const height = img.naturalHeight || img.height;
                         assertImageDimensions(width, height);

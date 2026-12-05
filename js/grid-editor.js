@@ -31,7 +31,7 @@ export default class GridEditor {
             const name = document.createElement('span');
             name.textContent = String(side + 1);
             const input = document.createElement('input');
-            Object.assign(input, { type: 'number', min: '0', max: '99', step: '1', value: '0', className: 'form-input' });
+            Object.assign(input, { type: 'number', min: '0', step: 'any', value: '0', className: 'form-input' });
             label.append(name, input);
             this.cuts.append(label);
         }
@@ -122,12 +122,14 @@ export default class GridEditor {
 
     loadShape() {
         const shape = this.selected.shape;
-        const depths = shape?.depths ?? Array(6).fill(0);
-        const halfSide = depths.indexOf(50);
-        const isHalf = halfSide !== -1 && depths.filter(Boolean).length === 1;
+        const halfDepth = Math.round(Math.sqrt(3) * this.grid.config.hexSize / 2 * 100) / 100;
+        const isHalf = shape?.kind === 'half';
+        const depths = isHalf
+            ? Array.from({ length: 6 }, (_, side) => side === shape.side ? halfDepth : 0)
+            : (shape?.depths ?? Array(6).fill(0));
         this.shapeMode.options[3].hidden = shape?.kind !== 'legacy';
-        this.shapeMode.value = isHalf ? 'half' : shape?.kind ?? 'full';
-        this.halfSide.value = String(isHalf ? halfSide : 0);
+        this.shapeMode.value = shape?.kind ?? 'full';
+        this.halfSide.value = String(isHalf ? shape.side : 0);
         this.depths.forEach((input, side) => { input.value = String(depths[side]); });
     }
 
@@ -135,10 +137,11 @@ export default class GridEditor {
         if (this.shapeMode.value === 'cuts') {
             if (this.depths.some(input => !input.validity.valid)) return null;
             const depths = this.depths.map(input => Number(input.value));
+            if (depths.some(depth => !Number.isFinite(depth) || depth < 0 || depth >= 1000)) return null;
             return depths.some(Boolean) ? { kind: 'cuts', depths } : { kind: 'full' };
         }
         if (this.shapeMode.value === 'half') {
-            return { kind: 'cuts', depths: Array.from({ length: 6 }, (_, side) => side === Number(this.halfSide.value) ? 50 : 0) };
+            return { kind: 'half', side: Number(this.halfSide.value) };
         }
         return { kind: this.shapeMode.value };
     }
@@ -208,6 +211,6 @@ export default class GridEditor {
 }
 
 function dimensions({ width, height }) {
-    const format = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
+    const format = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 2 });
     return { width: format.format(width), height: format.format(height) };
 }

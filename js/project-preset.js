@@ -1,7 +1,7 @@
 import { validateProjectLayout } from './project-validation.js';
 
 export const MAX_PRESET_BYTES = 512 * 1024;
-const VERSION = 1;
+const VERSION = 2;
 const FORMAT = 'hexsplitter-preset';
 const SETTINGS = {
     grid: ['topology', 'columns', 'rows', 'hexSize', 'orientation', 'stagger', 'gap', 'dpi', 'exportFormat', 'exportQuality'],
@@ -32,9 +32,9 @@ export function createPresetBlob(layout) {
 export async function readPresetFile(file) {
     if (!(file instanceof Blob) || file.size > MAX_PRESET_BYTES) throw new Error('Invalid preset size');
     const { format, version, layout } = JSON.parse(await file.text());
-    if (format !== FORMAT || version !== VERSION || layout?.grid?.topology !== 'explicit') {
+    if (format !== FORMAT || (version !== 1 && version !== VERSION) || layout?.grid?.topology !== 'explicit') {
         throw new Error('Unsupported preset format');
     }
-    const validated = validateProjectLayout(layout);
+    const validated = validateProjectLayout(layout, { percentCuts: version === 1 });
     return { ...settingsOnly(validated), activeImageId: null };
 }

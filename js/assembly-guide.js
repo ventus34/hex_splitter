@@ -20,13 +20,20 @@ function drawPath(ctx, polygon, project) {
     ctx.closePath();
 }
 
-function describeShape(cell) {
+function formatDepth(depth) {
+    return new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 3 }).format(depth);
+}
+
+function describeShape(cell, hexSize) {
     if (cell.shape?.kind === 'legacy') return i18n.t('shape_legacy');
+    if (cell.shape?.kind === 'half') {
+        const depth = formatDepth(Math.sqrt(3) * hexSize / 2);
+        return `${i18n.t('shape_half')} · ${i18n.t('shape_cut_detail', { side: cell.shape.side + 1, depth })}`;
+    }
     const depths = cell.shape?.depths;
     if (!depths) return i18n.t('shape_full');
-    const cuts = depths.flatMap((depth, side) => depth ? [i18n.t('shape_cut_detail', { side: side + 1, depth })] : []);
-    const type = cuts.length === 1 && depths.includes(50) ? 'shape_half' : 'shape_cuts';
-    return `${i18n.t(type)} · ${cuts.join(', ')}`;
+    const cuts = depths.flatMap((depth, side) => depth ? [i18n.t('shape_cut_detail', { side: side + 1, depth: formatDepth(depth) })] : []);
+    return cuts.length ? `${i18n.t('shape_cuts')} · ${cuts.join(', ')}` : i18n.t('shape_full');
 }
 
 export default class AssemblyGuide {
@@ -160,7 +167,7 @@ export default class AssemblyGuide {
 
         const details = row.insertCell();
         this.appendDetail(details, `${i18n.t('th_graphic')} · ${dimensions(HexMath.getPolygonBounds(tile))}`);
-        this.appendDetail(details, describeShape(cell));
+        this.appendDetail(details, describeShape(cell, this.grid.config.hexSize));
         if (frame?.outerVerticesMm.length) {
             this.appendDetail(details, `${i18n.t('guide_frame')} · ${dimensions(HexMath.getPolygonBounds(frame.outerVerticesMm))}`);
         }

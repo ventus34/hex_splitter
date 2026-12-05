@@ -76,6 +76,7 @@ const FrameGenerator = {
         const innerHexSizeMm = hexSize + clearanceMm;
         
         const legacyShape = HexMath.isLegacyShape(cell, config);
+        const cutShape = cell.shape?.kind === 'cuts' || cell.shape?.kind === 'half';
         const unclippedInner = HexMath.getHexVertices(posMm.x, posMm.y, innerHexSizeMm, orientation);
         let innerVerticesMm;
         if (legacyShape) {
@@ -89,7 +90,7 @@ const FrameGenerator = {
             };
             const clipRect = HexMath.getGridClipRect(clipConfig);
             innerVerticesMm = HexMath.clipPolygonToRect(unclippedInner, clipRect.xMin, clipRect.xMax, clipRect.yMin, clipRect.yMax);
-        } else if (cell.shape?.kind === 'cuts') {
+        } else if (cutShape) {
             // Offset the actual opening, including every cut edge, by the same clearance
             // the regular hex uses perpendicular to its original edges.
             const opening = HexMath.getCellVertices(cell, config);
@@ -103,7 +104,7 @@ const FrameGenerator = {
         const offsetsMm = [];
         const n = innerVerticesMm.length;
         
-        if (legacyShape || cell.shape?.kind === 'cuts') {
+        if (legacyShape || cutShape) {
             for (let i = 0; i < n; i++) {
                 const p1 = innerVerticesMm[i];
                 const p2 = innerVerticesMm[(i + 1) % n];

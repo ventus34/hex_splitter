@@ -15,14 +15,14 @@ function fixture() {
     };
 }
 
-test('schema 3 archives preserve independent panel membership and zero gap', async () => {
+test('schema 4 archives preserve independent panel membership and zero gap', async () => {
     const layout = fixture();
     layout.grid.exportQuality = 90;
     layout.cells[0].groupId = 'span_independent';
     const entries = await createProjectArchiveEntries([], layout);
     const manifest = JSON.parse(await entries[0].blob.text());
-    assert.equal(PROJECT_SCHEMA_VERSION, 3);
-    assert.equal(manifest.schemaVersion, 3);
+    assert.equal(PROJECT_SCHEMA_VERSION, 4);
+    assert.equal(manifest.schemaVersion, 4);
     assert.deepEqual(manifest.layout.panelExport, layout.panelExport);
     assert.equal(manifest.layout.cells[0].groupId, 'span_independent');
     assert.deepEqual(validateProjectLayout(manifest.layout).panelExport, layout.panelExport);
@@ -79,10 +79,11 @@ test('legacy rectangular edge cuts survive migration while new cells are full', 
     assert.equal(grid.getCellVertices(grid.getCell(newCell.q, newCell.r)).length, 6);
 });
 
-test('preset keeps PNG panels and cut shapes while dropping image references and metadata', async () => {
+test('preset keeps PNG panels and millimeter cut shapes while dropping image references and metadata', async () => {
     const { createPresetBlob, readPresetFile } = await import('../js/project-preset.js');
     const layout = validateProjectLayout(fixture());
-    layout.cells[0].shape = { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] };
+    layout.cells[0].shape = { kind: 'cuts', depths: [42.75, 0, 0, 12.5, 0, 0] };
+    layout.cells[1].shape = { kind: 'half', side: 2 };
     layout.cells[0].imageId = layout.activeImageId = 'image-private';
     layout.cells[0].cropRegion = { x: 0, y: 0, w: 120, h: 80 };
     layout.images = [{ name: 'private.png' }];
@@ -91,5 +92,21 @@ test('preset keeps PNG panels and cut shapes while dropping image references and
     const restored = await readPresetFile(file);
     assert.deepEqual(restored.panelExport, layout.panelExport);
     assert.deepEqual(restored.cells[0], { q: 0, r: 0, shape: layout.cells[0].shape });
+    assert.deepEqual(restored.cells[1], { q: 0, r: 1, shape: layout.cells[1].shape });
     assert.equal(restored.activeImageId, null);
+
+    const legacyPreset = new Blob([JSON.stringify({
+        format: 'hexsplitter-preset',
+        version: 1,
+        layout: {
+            grid: { ...layout.grid, hexSize: 100 },
+            cells: [
+                { q: 0, r: 0, shape: { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] } },
+                { q: 0, r: 1, shape: { kind: 'cuts', depths: [25, 0, 0, 0, 0, 0] } }
+            ]
+        }
+    })], { type: 'application/json' });
+    const migratedPreset = await readPresetFile(legacyPreset);
+    assert.deepEqual(migratedPreset.cells[0].shape, { kind: 'half', side: 0 });
+    assert.deepEqual(migratedPreset.cells[1].shape, { kind: 'cuts', depths: [43.301, 0, 0, 0, 0, 0] });
 });

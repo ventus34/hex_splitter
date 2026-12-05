@@ -384,8 +384,11 @@ test('panel preflight rejects missing images before rendering any group', async 
     for (const missing of ['unassigned', 'missing-source']) {
         await t.test(missing, async t => {
             const env = panelEnvironment(t);
+            assert.equal(env.exporter.canExportGroups(), true);
             const member = env.grid.getAllCells()[2];
             member.imageId = missing === 'unassigned' ? null : 'missing';
+            assert.equal(env.exporter.getGroupsExportError(), 'export_missing_image');
+            assert.equal(env.exporter.canExportGroups(), false);
             await env.exporter.exportGroupsZip();
             assert.equal(env.canvases.length, 0);
             assert.equal(env.downloads.length, 0);
@@ -400,6 +403,8 @@ test('panel preflight rejects oversized output before rendering and releases its
     const env = panelEnvironment(t);
     env.grid.config.hexSize = 500;
     env.grid.config.dpi = 1200;
+    assert.equal(env.exporter.getGroupsExportError(), 'export_too_large');
+    assert.equal(env.exporter.canExportGroups(), false);
     await env.exporter.exportGroupsZip();
     assert.equal(env.canvases.length, 0);
     assert.equal(env.downloads.length, 0);
@@ -502,4 +507,25 @@ test('recalculateSingleImageMapping clears stale cell.imageId when activeImageId
     const exporter = new ExportManager(env.grid, processor);
     await exporter.exportHexesZip();
     assert.equal(env.alerts[0], i18n.t('alert_no_images'));
+});
+
+test('export refreshes decoded image cache and dispatches exportcomplete after disposing snapshots', async t => {
+    const env = environment(t, { cells: 1 });
+    let decodedCount = 0;
+    let exportCompleteEvents = 0;
+    const image = env.processor.getImage('fixture');
+    image.imgElement = { ...image.imgElement, complete: true, naturalWidth: 64, decode: async () => { decodedCount++; } };
+    env.processor.ensureImagesReady = ImageProcessor.prototype.ensureImagesReady;
+    const originalDispatch = globalThis.document.dispatchEvent;
+    const originalCustomEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class CustomEvent { constructor(type) { this.type = type; } };
+    globalThis.document.dispatchEvent = event => { if (event.type === 'exportcomplete') exportCompleteEvents++; };
+    t.after(() => {
+        globalThis.document.dispatchEvent = originalDispatch;
+        globalThis.CustomEvent = originalCustomEvent;
+    });
+
+    await env.exporter.exportHexesZip();
+    assert.equal(decodedCount, 1);
+    assert.equal(exportCompleteEvents, 1);
 });

@@ -379,8 +379,8 @@ const HexMath = {
         return current;
     },
 
-    /** Each plane moves inwards by a percentage of the flat-to-flat width. */
-    clipHexSides(vertices, reference, depths, hexSize) {
+    /** Each plane moves inwards by the given depth in millimeters. */
+    clipHexSides(vertices, reference, depths) {
         let polygon = vertices;
         for (const [side, depth] of depths.entries()) {
             if (!depth) continue;
@@ -389,8 +389,7 @@ const HexMath = {
             const length = Math.hypot(b.x - a.x, b.y - a.y);
             const nx = -(b.y - a.y) / length;
             const ny = (b.x - a.x) / length;
-            const inset = depth * Math.sqrt(3) * hexSize / 100;
-            const distance = point => (point.x - a.x) * nx + (point.y - a.y) * ny - inset;
+            const distance = point => (point.x - a.x) * nx + (point.y - a.y) * ny - depth;
             let previous = polygon.at(-1);
             let previousDistance = distance(previous);
             const output = [];
@@ -493,8 +492,17 @@ const HexMath = {
         const pos = this.axialToPixel(cell.q, cell.r, size, orientation, gap, stagger);
         const vertices = this.getHexVertices(pos.x, pos.y, size, orientation);
 
+        if (cell.shape?.kind === 'half') {
+            if (!Number.isInteger(cell.shape.side) || cell.shape.side < 0 || cell.shape.side > 5) return [];
+            const halfDepth = Math.sqrt(3) * size / 2;
+            const depths = Array.from({ length: 6 }, (_, side) => side === cell.shape.side ? halfDepth : 0);
+            return this.clipHexSides(vertices, vertices, depths);
+        }
+
         if (cell.shape?.kind === 'cuts') {
-            return this.clipHexSides(vertices, vertices, cell.shape.depths, size);
+            if (!Array.isArray(cell.shape.depths) || cell.shape.depths.length !== 6 ||
+                cell.shape.depths.some(depth => !Number.isFinite(depth) || depth < 0)) return [];
+            return this.clipHexSides(vertices, vertices, cell.shape.depths);
         }
 
         if (this.isLegacyShape(cell, gridConfig)) {

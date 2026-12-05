@@ -196,6 +196,42 @@ class ImageProcessor {
         return imageObj.rotatedCanvas || imageObj.imgElement;
     }
 
+    /** Ensure source images remain decoded in browser caches after heavy canvas exports. */
+    async ensureImagesReady() {
+        const probe = typeof document?.createElement === 'function' ? document.createElement('canvas') : null;
+        const probeCtx = probe ? probe.getContext?.('2d') : null;
+        if (probe) { probe.width = 1; probe.height = 1; }
+        try {
+            for (const imageObj of this.images.values()) {
+                let img = imageObj.imgElement;
+                if (img && imageObj.src && (!img.complete || img.naturalWidth === 0) && typeof Image === 'function') {
+                    try {
+                        const reloaded = new Image();
+                        await new Promise((resolve, reject) => {
+                            reloaded.onload = resolve;
+                            reloaded.onerror = reject;
+                            reloaded.src = imageObj.src;
+                        });
+                        imageObj.imgElement = reloaded;
+                        img = reloaded;
+                    } catch { /* Keep existing image element if reload fails. */ }
+                }
+                if (img && typeof img.decode === 'function') {
+                    try { await img.decode(); } catch { /* Ignore decode errors for non-decodable or SVG sources. */ }
+                }
+                if (imageObj.rotation && (!imageObj.rotatedCanvas || imageObj.rotatedCanvas.width === 0 || imageObj.rotatedCanvas.height === 0)) {
+                    try { this.rotateImage(imageObj.id, imageObj.rotation); } catch {}
+                }
+                const source = this.getRotatedCanvasOrImage(imageObj);
+                if (probeCtx && source) {
+                    try { probeCtx.drawImage(source, 0, 0, 1, 1); } catch {}
+                }
+            }
+        } finally {
+            if (probe) { probe.width = 0; probe.height = 0; }
+        }
+    }
+
     /**
      * Mapuje pojedynczy obraz na całą siatkę heksów
      * Oblicza regiony kadrowania (cropRegion) dla każdej komórki

@@ -184,9 +184,12 @@ test('exported PNG ZIP and project archive preserve groups, independent gap, and
     await page.locator('#btn-create-grid').click();
     await setNumber('#hex-size', 20);
     await page.locator('#export-dpi').selectOption('72');
+    assert.equal(await page.locator('#btn-export-groups').isDisabled(), true);
+    await makeGroup(['A1', 'A2']);
+    assert.equal(await page.locator('#btn-export-groups').isDisabled(), true);
     await page.locator('#file-input').setInputFiles({ name: 'panel.svg', mimeType: 'image/svg+xml', buffer: fixture });
     await page.waitForFunction(() => window.gridManager.getActiveCells().length === 2 && window.gridManager.getActiveCells().every(cell => cell.imageId));
-    await makeGroup(['A1', 'A2']);
+    assert.equal(await page.locator('#btn-export-groups').isDisabled(), false);
     await setNumber('#panel-gap-mm', 1.25);
     await page.waitForFunction(() => window.gridManager.panelExport.gapMm === 1.25);
     await page.locator('#btn-export-groups').click();

@@ -245,9 +245,11 @@ test('manual cuts keep image bounds and give each frame variant a closed outward
             const original = grid.getCellVertices(cell);
             const originalBounds = grid.getImageBounds();
             const originalCenter = HexMath.axialToPixel(0, 0, 20, orientation, 4, stagger);
-            const half = { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] };
-            const degenerate = { kind: 'cuts', depths: [50, 0, 0, 50, 0, 0] };
+            const half = { kind: 'half', side: 0 };
+            const degenerate = { kind: 'cuts', depths: [20, 0, 0, 20, 0, 0] };
+            const negative = { kind: 'cuts', depths: [-1, 0, 0, 0, 0, 0] };
             assert.equal(grid.setCellShape(cell, degenerate), false);
+            assert.equal(grid.setCellShape(cell, negative), false);
             assert.equal(grid.setCellShape(cell, half), true);
             assert.deepEqual(grid.getImageBounds(), originalBounds);
             assert.notDeepEqual(grid.getBoundingBoxMm(), originalBounds);
@@ -260,8 +262,22 @@ test('manual cuts keep image bounds and give each frame variant a closed outward
                 const interior = { x: point.x * 0.98 + originalCenter.x * 0.02, y: point.y * 0.98 + originalCenter.y * 0.02 };
                 assert.equal(grid.getCellAtPoint(interior), cell);
             }
+            for (const type of ['outline', 'sleeve', 'backing']) {
+                verifyTriangleMesh(parseAsciiStl(FrameGenerator.generateFrameSTL(cell, grid, type, 2, 0.2, 8, 1.2)));
+            }
 
-            const custom = { kind: 'cuts', depths: [25, 0, 0, 14, 10, 0] };
+            const custom = { kind: 'cuts', depths: [8.65, 0, 0, 4.25, 3.5, 0] };
+            assert.equal(grid.setCellShape(cell, custom), true);
+            const bounds = HexMath.getPolygonBounds(grid.getCellVertices(cell));
+            assert.ok(bounds.width < originalBounds.width || bounds.height < originalBounds.height);
+
+            const flatSide = orientation === 'flat-top' ? 1 : 2;
+            const flatCuts = Array.from({ length: 6 }, (_, i) => i === flatSide ? 5.75 : 0);
+            assert.equal(grid.setCellShape(cell, { kind: 'cuts', depths: flatCuts }), true);
+            const flatBounds = HexMath.getPolygonBounds(grid.getCellVertices(cell));
+            const expectedSpan = Math.sqrt(3) * 20 - 5.75;
+            assert.ok(Math.abs((orientation === 'flat-top' ? flatBounds.height : flatBounds.width) - expectedSpan) < 1e-6);
+
             assert.equal(grid.setCellShape(cell, custom), true);
             for (const type of ['outline', 'sleeve', 'backing']) {
                 verifyTriangleMesh(parseAsciiStl(FrameGenerator.generateFrameSTL(cell, grid, type, 2, 0.2, 8, 1.2)));

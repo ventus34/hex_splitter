@@ -70,4 +70,37 @@ const oversizedEntry = makeLegacyProject();
 oversizedEntry.zip.files['images/img_a']._data.uncompressedSize = 60 * 1024 * 1024;
 assert.throws(() => validateProjectArchiveMetadata(oversizedEntry.project, oversizedEntry.zip), /zbyt duży/);
 
+const mmCutsLayout = {
+    grid: { topology: 'explicit', columns: 1, rows: 1, hexSize: 100, gap: 2, orientation: 'flat-top', stagger: 'left' },
+    cells: [{ q: 0, r: 0, shape: { kind: 'cuts', depths: [12.75, 0, 0, 33.5, 0, 0] } }]
+};
+assert.deepEqual(validateProjectLayout(structuredClone(mmCutsLayout)).cells[0].shape,
+    { kind: 'cuts', depths: [12.75, 0, 0, 33.5, 0, 0] });
+
+for (const badShape of [
+    { kind: 'cuts', depths: [-0.5, 0, 0, 0, 0, 0] },
+    { kind: 'cuts', depths: [200, 0, 0, 0, 0, 0] },
+    { kind: 'cuts', depths: [0, 0, 0, 0, 0, 0] },
+    { kind: 'half', side: 6 }
+]) {
+    const invalid = structuredClone(mmCutsLayout);
+    invalid.cells[0].shape = badShape;
+    assert.throws(() => validateProjectLayout(invalid), /głębokość|bok|cały heks/);
+}
+
+const schema3Archive = {
+    schemaVersion: 3,
+    images: [],
+    layout: {
+        grid: { topology: 'explicit', columns: 2, rows: 1, hexSize: 100, gap: 2, orientation: 'flat-top', stagger: 'left' },
+        cells: [
+            { q: 0, r: 0, shape: { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] } },
+            { q: 1, r: 0, shape: { kind: 'cuts', depths: [25, 0, 0, 10, 0, 0] } }
+        ]
+    }
+};
+validateProjectArchiveMetadata(schema3Archive, makeZip({ 'project.json': 1024 }));
+assert.deepEqual(schema3Archive.layout.cells[0].shape, { kind: 'half', side: 0 });
+assert.deepEqual(schema3Archive.layout.cells[1].shape, { kind: 'cuts', depths: [43.301, 0, 0, 17.321, 0, 0] });
+
 console.log('Project validation tests passed.');
