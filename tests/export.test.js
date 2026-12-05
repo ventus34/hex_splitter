@@ -516,14 +516,7 @@ test('export refreshes decoded image cache and dispatches exportcomplete after d
     const image = env.processor.getImage('fixture');
     image.imgElement = { ...image.imgElement, complete: true, naturalWidth: 64, decode: async () => { decodedCount++; } };
     env.processor.ensureImagesReady = ImageProcessor.prototype.ensureImagesReady;
-    const originalDispatch = globalThis.document.dispatchEvent;
-    const originalCustomEvent = globalThis.CustomEvent;
-    globalThis.CustomEvent = class CustomEvent { constructor(type) { this.type = type; } };
     globalThis.document.dispatchEvent = event => { if (event.type === 'exportcomplete') exportCompleteEvents++; };
-    t.after(() => {
-        globalThis.document.dispatchEvent = originalDispatch;
-        globalThis.CustomEvent = originalCustomEvent;
-    });
 
     await env.exporter.exportHexesZip();
     assert.equal(decodedCount, 1);
