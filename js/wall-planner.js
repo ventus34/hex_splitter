@@ -1,5 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
+import { getCellSideCutDepth, getSideOutwardNormal, oppositeSide } from './corner-seams.js';
 
 class WallPlanner {
     constructor(canvasId, gridManager, imageProcessor) {
@@ -636,8 +637,50 @@ class WallPlanner {
         const hoveredGroup = imageMode === 'span'
             ? this.gridManager.cells.get(this.hoveredCellKey)?.groupId : null;
         for (const cell of this.gridManager.getActiveCells()) this.drawCell(cell, nominal, hoveredGroup);
+        this.drawCornerSeams();
         if (this.interactionMode === 'grid') this.drawNeighbors();
         this.panelController?.drawOverlay(this.ctx);
+    }
+
+    drawCornerSeams() {
+        const seams = this.gridManager.cornerSeams;
+        if (!seams?.length) return;
+        const { hexSize, orientation, gap, stagger } = this.gridManager.config;
+        const apothem = Math.sqrt(3) * hexSize / 2;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 2;
+
+        for (const seam of seams) {
+            const cellA = this.gridManager.getCell(seam.a.q, seam.a.r);
+            const cellB = this.gridManager.getCell(seam.b.q, seam.b.r);
+            if (!cellA?.enabled || !cellB?.enabled) continue;
+            const u = getSideOutwardNormal(seam.side, orientation);
+            const dA = getCellSideCutDepth(cellA, seam.side, hexSize);
+            const dB = getCellSideCutDepth(cellB, oppositeSide(seam.side), hexSize);
+            const posA = HexMath.axialToPixel(cellA.q, cellA.r, hexSize, orientation, gap, stagger);
+            const posB = HexMath.axialToPixel(cellB.q, cellB.r, hexSize, orientation, gap, stagger);
+            const pA = this.worldToScreen(posA.x + (apothem - dA) * u.x, posA.y + (apothem - dA) * u.y);
+            const pB = this.worldToScreen(posB.x - (apothem - dB) * u.x, posB.y - (apothem - dB) * u.y);
+
+            ctx.beginPath();
+            ctx.setLineDash([4, 3]);
+            ctx.moveTo(pA.x, pA.y);
+            ctx.lineTo(pB.x, pB.y);
+            ctx.stroke();
+
+            const tx = -u.y * 5;
+            const ty = u.x * 5;
+            ctx.beginPath();
+            ctx.setLineDash([]);
+            ctx.moveTo(pA.x - tx, pA.y - ty);
+            ctx.lineTo(pA.x + tx, pA.y + ty);
+            ctx.moveTo(pB.x - tx, pB.y - ty);
+            ctx.lineTo(pB.x + tx, pB.y + ty);
+            ctx.stroke();
+        }
+        ctx.restore();
     }
 
     drawNeighbors() {

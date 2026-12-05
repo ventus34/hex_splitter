@@ -2,6 +2,10 @@ import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
 import { defaultPanelExport } from './panel-groups.js';
 import {
+    canonicalizeSeam, computeImageOffsets, oppositeSide,
+    reconcileCornerSeams, seamKey, withSideCutDepth
+} from './corner-seams.js';
+import {
     MAX_GRID_CELLS, canStoreCoordinate, cellKey, cellLabel, getGridExtent,
     isGridExtentValid, starterCoordinates, toAxial, toOffset
 } from './grid-topology.js';
@@ -32,6 +36,7 @@ class GridManager {
         // Klucz: "q,r", Wartość: CellState
         this.cells = new Map();
         this.panelExport = defaultPanelExport();
+        this.cornerSeams = [];
         this.invalidateGeometry();
     }
 
@@ -63,6 +68,7 @@ class GridManager {
 
     seedGrid(config) {
         this.config = { ...this.config, ...config, topology: 'explicit', halfHexes: false };
+        this.cornerSeams = [];
         const { columns, rows, orientation } = this.config;
         this.restoreCells(starterCoordinates(columns, rows, orientation));
     }
@@ -96,6 +102,83 @@ class GridManager {
         }).filter(({ q, r }) => this.canAddCell(q, r));
     }
 
+    getActiveNeighbors(cell) {
+        if (!cell) return [];
+        const { orientation, stagger } = this.config;
+        const result = [];
+        for (let side = 0; side < 6; side++) {
+            const offset = HexMath.getNeighborOffset(side, orientation, stagger, cell.q, cell.r);
+            if (!offset) continue;
+            const neighbor = this.getCell(cell.q + offset.q, cell.r + offset.r);
+            if (neighbor?.enabled) result.push({ cell: neighbor, side });
+        }
+        return result;
+    }
+
+    getCornerSeam(cellA, cellB) {
+        if (!cellA || !cellB) return null;
+        const key = seamKey(cellA, cellB);
+        return this.cornerSeams.find(seam => seamKey(seam.a, seam.b) === key) || null;
+    }
+
+    setCornerSeam(cellA, side, depthMm) {
+        if (!cellA || !Number.isInteger(side) || side < 0 || side > 5 ||
+            !Number.isFinite(depthMm) || depthMm < 0 || depthMm >= 1000) return false;
+        const offset = HexMath.getNeighborOffset(
+            side,
+            this.config.orientation,
+            this.config.stagger || 'left',
+            cellA.q,
+            cellA.r
+        );
+        if (!offset) return false;
+        const cellB = this.getCell(cellA.q + offset.q, cellA.r + offset.r);
+        if (!cellB?.enabled) return false;
+        if (depthMm === 0) return this.removeCornerSeam(cellA, cellB);
+
+        const shapeA = withSideCutDepth(cellA.shape, side, depthMm, this.config.hexSize);
+        const shapeB = withSideCutDepth(cellB.shape, oppositeSide(side), depthMm, this.config.hexSize);
+        if (HexMath.getCellVertices({ ...cellA, shape: shapeA }, this.config).length < 3 ||
+            HexMath.getCellVertices({ ...cellB, shape: shapeB }, this.config).length < 3) {
+            return false;
+        }
+
+        cellA.shape = shapeA;
+        cellB.shape = shapeB;
+        const entry = canonicalizeSeam(cellA, cellB, side, depthMm);
+        const key = seamKey(entry.a, entry.b);
+        const idx = this.cornerSeams.findIndex(seam => seamKey(seam.a, seam.b) === key);
+        if (idx >= 0) this.cornerSeams[idx] = entry;
+        else this.cornerSeams.push(entry);
+
+        this.invalidateGeometry();
+        this.checkBedSizeFit();
+        return true;
+    }
+
+    removeCornerSeam(cellA, cellB) {
+        if (!cellA || !cellB) return false;
+        const key = seamKey(cellA, cellB);
+        const idx = this.cornerSeams.findIndex(seam => seamKey(seam.a, seam.b) === key);
+        if (idx < 0) return false;
+
+        const [seam] = this.cornerSeams.splice(idx, 1);
+        const first = this.getCell(seam.a.q, seam.a.r);
+        const second = this.getCell(seam.b.q, seam.b.r);
+        if (first) {
+            const shape = withSideCutDepth(first.shape, seam.side, 0, this.config.hexSize);
+            if (HexMath.getCellVertices({ ...first, shape }, this.config).length >= 3) first.shape = shape;
+        }
+        if (second) {
+            const shape = withSideCutDepth(second.shape, oppositeSide(seam.side), 0, this.config.hexSize);
+            if (HexMath.getCellVertices({ ...second, shape }, this.config).length >= 3) second.shape = shape;
+        }
+
+        this.invalidateGeometry();
+        this.checkBedSizeFit();
+        return true;
+    }
+
     addCell(q, r) {
         if (!this.canAddCell(q, r)) return false;
         this.cells.set(cellKey(q, r), this.makeCell({ q, r, shape: { kind: 'full' } }));
@@ -106,6 +189,7 @@ class GridManager {
 
     removeCell(q, r) {
         if (!this.cells.delete(cellKey(q, r))) return false;
+        this.cornerSeams = reconcileCornerSeams(this.cornerSeams, this);
         this.invalidateGeometry();
         this.checkBedSizeFit();
         return true;
@@ -183,7 +267,9 @@ class GridManager {
                 return [cellKey(moved.q, moved.r), moved];
             }));
             for (const group of this.panelExport.groups) group.cells = group.cells.map(remap);
+            this.cornerSeams = this.cornerSeams.map(seam => ({ ...seam, a: remap(seam.a), b: remap(seam.b) }));
         }
+        this.cornerSeams = reconcileCornerSeams(this.cornerSeams, this);
         this.invalidateGeometry();
         this.checkBedSizeFit();
     }
@@ -226,6 +312,10 @@ class GridManager {
         return this.bounds.get(gap);
     }
 
+    getImageOffsets(cells) {
+        return computeImageOffsets(cells ?? this.getActiveCells(), this.cornerSeams, this.config);
+    }
+
     getImageBounds(cells) {
         if (cells) return this.getBoundingBoxOfCells(cells, this.config.gap, true);
         this.imageBounds ??= this.getBoundingBoxOfCells(this.getActiveCells(), this.config.gap, true);
@@ -234,14 +324,17 @@ class GridManager {
 
     getBoundingBoxOfCells(cells, gap = this.config.gap, forImage = false) {
         const vertices = [];
-        for (const cell of cells ?? []) {
+        const cellList = cells ?? [];
+        const offsets = forImage ? this.getImageOffsets(cellList) : null;
+        for (const cell of cellList) {
             const shift = HexMath.getGapTranslation(cell, this.config, gap);
+            const imgOffset = offsets?.get(cellKey(cell.q, cell.r)) ?? { x: 0, y: 0 };
             // A manual cut masks the image without changing its coordinate system.
             const polygon = forImage && (cell.shape?.kind === 'cuts' || cell.shape?.kind === 'half')
                 ? HexMath.getCellVertices({ ...cell, shape: { kind: 'full' } }, this.config)
                 : this.getCellVertices(cell);
             for (const point of polygon) {
-                vertices.push({ x: point.x + shift.x, y: point.y + shift.y });
+                vertices.push({ x: point.x + shift.x + imgOffset.x, y: point.y + shift.y + imgOffset.y });
             }
         }
         return HexMath.getPolygonBounds(vertices);

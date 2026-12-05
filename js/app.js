@@ -291,6 +291,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             imageMode: getActiveImageMode(),
             activeImageId: imageProcessor.activeImageId,
             panelExport: structuredClone(gridManager.panelExport),
+            cornerSeams: structuredClone(gridManager.cornerSeams),
             cells: gridManager.getAllCells().map(c => ({
                 q: c.q,
                 r: c.r,
@@ -319,8 +320,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const gridEditor = new GridEditor({
         grid: gridManager, planner,
         canEdit: () => canEditProject() && !projectImportInProgress && !projectResetInProgress,
-        onChange: ({ topology }) => {
-            if (topology) refreshImageMapping();
+        onChange: ({ topology, remapImages }) => {
+            if (topology || remapImages) refreshImageMapping();
             refreshGridViews();
             saveProjectState();
         }
@@ -328,6 +329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function resetGridFromInputs() {
         gridManager.panelExport.groups = [];
+        gridManager.cornerSeams = [];
         gridManager.seedGrid({
             ...readConfigFromUI(),
             columns: readNumberInput(inputCols, 4, 1, 25, true),
@@ -1642,6 +1644,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 groupZoom: hasImage ? savedCell.groupZoom : null
             };
         }));
+        gridManager.cornerSeams = structuredClone(layout.cornerSeams ?? []);
         if (getActiveImageMode() === 'single' && imageProcessor.activeImageId &&
             !gridManager.getActiveCells().some(cell => cell.imageId)) {
             imageProcessor.recalculateSingleImageMapping(gridManager);

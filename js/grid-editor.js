@@ -1,5 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
+import { getCellSideCutDepth, oppositeSide, withSideCutDepth } from './corner-seams.js';
 import { i18n } from './i18n.js';
 
 export default class GridEditor {
@@ -24,6 +25,13 @@ export default class GridEditor {
         this.preview = document.getElementById('hex-shape-preview');
         this.status = document.getElementById('hex-shape-status');
         this.applyButton = document.getElementById('btn-apply-hex-shape');
+        this.seamEditor = document.getElementById('hex-seam-editor');
+        this.seamNeighbor = document.getElementById('hex-seam-neighbor');
+        this.seamDepthMm = document.getElementById('hex-seam-depth-mm');
+        this.seamDepthPct = document.getElementById('hex-seam-depth-pct');
+        this.seamStatus = document.getElementById('hex-seam-status');
+        this.applySeamButton = document.getElementById('btn-apply-hex-seam');
+        this.removeSeamButton = document.getElementById('btn-remove-hex-seam');
 
         for (let side = 0; side < 6; side++) {
             this.halfSide.add(new Option(String(side + 1), String(side)));
@@ -44,6 +52,23 @@ export default class GridEditor {
         this.details.addEventListener('input', () => this.updateDraft());
         this.details.addEventListener('toggle', () => {
             if (this.details.open && this.selected) this.updateDraft();
+        });
+        this.seamNeighbor?.addEventListener('change', () => {
+            this.loadSeamDepth();
+            this.updateSeamDraft();
+        });
+        this.seamDepthMm?.addEventListener('input', () => {
+            this.syncSeamPercentFromMm();
+            this.updateSeamDraft();
+        });
+        this.seamDepthPct?.addEventListener('input', () => {
+            this.syncSeamMmFromPercent();
+            this.updateSeamDraft();
+        });
+        this.applySeamButton?.addEventListener('click', () => this.applySeam());
+        this.removeSeamButton?.addEventListener('click', () => this.removeSeam());
+        this.seamEditor?.addEventListener('toggle', () => {
+            if (this.seamEditor.open && this.selected) this.updateSeamDraft();
         });
         document.addEventListener('languagechange', () => this.refresh());
         this.planner.gridEditor = this;
@@ -87,6 +112,7 @@ export default class GridEditor {
         this.depths.forEach((input, side) => input.setAttribute('aria-label', i18n.t('cut_depth', { side: side + 1 })));
         if (previous !== this.selected) this.loadShape();
         this.updateDraft();
+        this.refreshSeamUI(previous === this.selected);
     }
 
     keepPosition(change) {
@@ -165,8 +191,149 @@ export default class GridEditor {
         if (!this.keepPosition(() => this.grid.setCellShape(this.selected, shape))) return;
         this.loadShape();
         this.updateDraft();
+        this.refreshSeamUI(true);
         this.planner.canvas.focus({ preventScroll: true });
-        this.onChange({ topology: false });
+        const hasSeam = this.grid.cornerSeams.some(seam =>
+            (seam.a.q === this.selected.q && seam.a.r === this.selected.r) ||
+            (seam.b.q === this.selected.q && seam.b.r === this.selected.r)
+        );
+        this.onChange({ topology: false, remapImages: hasSeam });
+    }
+
+    getSeamFlatWidth() {
+        return Math.sqrt(3) * this.grid.config.hexSize;
+    }
+
+    refreshSeamUI(preserveSelection = false) {
+        if (!this.seamEditor || !this.selected) return;
+        const previousValue = preserveSelection ? this.seamNeighbor.value : '';
+        const activeNeighbors = this.grid.getActiveNeighbors(this.selected);
+        this.seamNeighbor.replaceChildren(...activeNeighbors.map(({ cell, side }) => {
+            const seam = this.grid.getCornerSeam(this.selected, cell);
+            const label = seam
+                ? i18n.t('seam_side_option_active', { code: cell.label, side: side + 1, depth: roundMetric(seam.depthMm, 2) })
+                : i18n.t('seam_side_option', { code: cell.label, side: side + 1 });
+            return new Option(label, String(side));
+        }));
+        if (preserveSelection && previousValue !== '' &&
+            [...this.seamNeighbor.options].some(option => option.value === previousValue)) {
+            this.seamNeighbor.value = previousValue;
+        }
+        const hasNeighbors = activeNeighbors.length > 0;
+        this.seamNeighbor.disabled = !hasNeighbors;
+        this.seamDepthMm.disabled = !hasNeighbors;
+        this.seamDepthPct.disabled = !hasNeighbors;
+        if (!hasNeighbors) {
+            this.applySeamButton.disabled = true;
+            this.removeSeamButton.classList.add('hidden');
+            this.seamDepthMm.value = '0';
+            this.seamDepthPct.value = '0';
+            this.seamStatus.textContent = i18n.t('seam_no_neighbors');
+            return;
+        }
+        this.loadSeamDepth();
+        this.updateSeamDraft();
+    }
+
+    getSelectedSeamTarget() {
+        if (!this.selected || this.seamNeighbor?.disabled || this.seamNeighbor?.value === '') return null;
+        const side = Number(this.seamNeighbor.value);
+        const match = this.grid.getActiveNeighbors(this.selected).find(entry => entry.side === side);
+        return match ? { side, neighbor: match.cell } : null;
+    }
+
+    loadSeamDepth() {
+        const target = this.getSelectedSeamTarget();
+        if (!target) return;
+        const seam = this.grid.getCornerSeam(this.selected, target.neighbor);
+        const depthMm = seam ? seam.depthMm : 0;
+        this.seamDepthMm.value = String(roundMetric(depthMm, 2));
+        this.syncSeamPercentFromMm();
+    }
+
+    syncSeamPercentFromMm() {
+        const mm = Number(this.seamDepthMm.value);
+        const flatWidth = this.getSeamFlatWidth();
+        if (!Number.isFinite(mm) || mm < 0 || !flatWidth) return;
+        this.seamDepthPct.value = String(roundMetric((mm / flatWidth) * 100, 1));
+    }
+
+    syncSeamMmFromPercent() {
+        const pct = Number(this.seamDepthPct.value);
+        const flatWidth = this.getSeamFlatWidth();
+        if (!Number.isFinite(pct) || pct < 0 || !flatWidth) return;
+        this.seamDepthMm.value = String(roundMetric((pct / 100) * flatWidth, 2));
+    }
+
+    readSeamDraft() {
+        const target = this.getSelectedSeamTarget();
+        if (!target || !this.seamDepthMm.validity.valid) return null;
+        const depthMm = Number(this.seamDepthMm.value);
+        if (!Number.isFinite(depthMm) || depthMm < 0 || depthMm >= 1000) return null;
+        return { ...target, depthMm };
+    }
+
+    updateSeamDraft() {
+        const target = this.getSelectedSeamTarget();
+        if (!target) return;
+        const existingSeam = this.grid.getCornerSeam(this.selected, target.neighbor);
+        this.removeSeamButton.classList.toggle('hidden', !existingSeam);
+        this.removeSeamButton.disabled = !this.canEdit() || !existingSeam;
+
+        const draft = this.readSeamDraft();
+        if (!draft) {
+            this.applySeamButton.disabled = true;
+            this.seamStatus.textContent = i18n.t('seam_invalid');
+            return;
+        }
+        const { side, neighbor, depthMm } = draft;
+        const hexSize = this.grid.config.hexSize;
+        const shapeA = withSideCutDepth(this.selected.shape, side, depthMm, hexSize);
+        const shapeB = withSideCutDepth(neighbor.shape, oppositeSide(side), depthMm, hexSize);
+        const validA = HexMath.getCellVertices({ ...this.selected, shape: shapeA }, this.grid.config).length >= 3;
+        const validB = HexMath.getCellVertices({ ...neighbor, shape: shapeB }, this.grid.config).length >= 3;
+        const valid = validA && validB;
+        const currentA = getCellSideCutDepth(this.selected, side, hexSize);
+        const currentB = getCellSideCutDepth(neighbor, oppositeSide(side), hexSize);
+        const unchanged = existingSeam
+            ? Math.abs(existingSeam.depthMm - depthMm) < 1e-6 &&
+              Math.abs(currentA - depthMm) < 1e-6 &&
+              Math.abs(currentB - depthMm) < 1e-6
+            : depthMm === 0;
+        this.applySeamButton.disabled = !this.canEdit() || !valid || unchanged;
+        if (!valid) {
+            this.seamStatus.textContent = i18n.t('seam_invalid');
+        } else {
+            const pct = roundMetric((depthMm / this.getSeamFlatWidth()) * 100, 1);
+            this.seamStatus.textContent = i18n.t('seam_preview_status', {
+                current: this.selected.label,
+                neighbor: neighbor.label,
+                depth: roundMetric(depthMm, 2),
+                pct
+            });
+        }
+    }
+
+    applySeam() {
+        const draft = this.readSeamDraft();
+        if (!this.canEdit() || !this.selected || !draft || this.applySeamButton.disabled) return;
+        if (!this.keepPosition(() => this.grid.setCornerSeam(this.selected, draft.side, draft.depthMm))) return;
+        this.loadShape();
+        this.updateDraft();
+        this.refreshSeamUI(true);
+        this.planner.canvas.focus({ preventScroll: true });
+        this.onChange({ topology: false, remapImages: true });
+    }
+
+    removeSeam() {
+        const target = this.getSelectedSeamTarget();
+        if (!this.canEdit() || !this.selected || !target) return;
+        if (!this.keepPosition(() => this.grid.removeCornerSeam(this.selected, target.neighbor))) return;
+        this.loadShape();
+        this.updateDraft();
+        this.refreshSeamUI(true);
+        this.planner.canvas.focus({ preventScroll: true });
+        this.onChange({ topology: false, remapImages: true });
     }
 
     drawDraft(vertices) {
@@ -208,6 +375,11 @@ export default class GridEditor {
             ctx.fillText(String(side + 1), width / 2 + (midX - width / 2) * 1.27, height / 2 + (midY - height / 2) * 1.27);
         });
     }
+}
+
+function roundMetric(value, decimals) {
+    const factor = 10 ** decimals;
+    return Math.round(value * factor) / factor;
 }
 
 function dimensions({ width, height }) {

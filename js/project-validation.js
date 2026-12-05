@@ -1,4 +1,5 @@
 import { validatePanelExport } from './panel-groups.js';
+import { validateCornerSeams } from './corner-seams.js';
 import HexMath from './hex-math.js';
 import {
     MAX_GRID_CELLS, MAX_GRID_DIMENSION, canStoreCoordinate, cellKey,
@@ -240,6 +241,7 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
         requireCondition(['transparent', 'dark', 'light', 'wall'].includes(layout.previewOptions.background), 'Nieznane tło podglądu w projekcie.');
     }
     layout.panelExport = validatePanelExport(layout.panelExport, grid, layout.cells);
+    layout.cornerSeams = validateCornerSeams(layout.cornerSeams, grid, layout.cells);
     return layout;
 }
 

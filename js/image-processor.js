@@ -1,4 +1,5 @@
 import HexMath from './hex-math.js';
+import { cellKey } from './grid-topology.js';
 import { assertImageDimensions, PROJECT_LIMITS } from './project-validation.js';
 
 export function getTileRaster(cell, config) {
@@ -301,6 +302,7 @@ class ImageProcessor {
 
         // Pobierz wymiary fizyczne jednego heksa
         const hexDim = HexMath.getHexDimensions(hexSize, orientation);
+        const imageOffsets = gridManager.getImageOffsets();
 
         gridManager.getAllCells().forEach(cell => {
             if (!cell.enabled) return;
@@ -308,10 +310,11 @@ class ImageProcessor {
             // Środek heksa w układzie siatki (w mm)
             const stagger = gridManager.config.stagger || 'left';
             const pos = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
+            const imgOffset = imageOffsets.get(cellKey(cell.q, cell.r)) ?? { x: 0, y: 0 };
 
             // Oblicz bounding box heksa w mm (względem minX/minY siatki)
-            const leftMm = pos.x - hexDim.width / 2 - bbox.minX;
-            const topMm = pos.y - hexDim.height / 2 - bbox.minY;
+            const leftMm = pos.x + imgOffset.x - hexDim.width / 2 - bbox.minX;
+            const topMm = pos.y + imgOffset.y - hexDim.height / 2 - bbox.minY;
 
             // Przelicz na piksele w pliku źródłowym (odejmując shiftX / shiftY)
             const x = (leftMm - shiftX) * effectiveScale + offsetX;
@@ -384,6 +387,7 @@ class ImageProcessor {
 
         // Pobierz wymiary fizyczne jednego heksa
         const hexDim = HexMath.getHexDimensions(hexSize, orientation);
+        const imageOffsets = gridManager.getImageOffsets(groupCells);
 
         groupCells.forEach(cell => {
             if (!cell.enabled) return;
@@ -391,10 +395,11 @@ class ImageProcessor {
             // Środek heksa w układzie siatki (w mm)
             const stagger = gridManager.config.stagger || 'left';
             const pos = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
+            const imgOffset = imageOffsets.get(cellKey(cell.q, cell.r)) ?? { x: 0, y: 0 };
 
             // Oblicz bounding box heksa w mm (względem minX/minY grupy)
-            const leftMm = pos.x - hexDim.width / 2 - bbox.minX;
-            const topMm = pos.y - hexDim.height / 2 - bbox.minY;
+            const leftMm = pos.x + imgOffset.x - hexDim.width / 2 - bbox.minX;
+            const topMm = pos.y + imgOffset.y - hexDim.height / 2 - bbox.minY;
 
             // Przelicz na piksele w pliku źródłowym (odejmując shiftX / shiftY)
             const x = (leftMm - clampedShiftX) * effectiveScale + offsetX;

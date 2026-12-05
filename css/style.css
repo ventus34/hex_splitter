@@ -1499,6 +1499,51 @@ body {
     margin-bottom: 4px;
 }
 
+.hex-seam-controls {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    margin-top: 8px;
+}
+
+.hex-seam-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+}
+
+#hex-seam-neighbor {
+    width: auto;
+    min-width: 8rem;
+}
+
+.hex-seam-inputs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.hex-seam-inputs label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+}
+
+.hex-seam-inputs input {
+    width: 5.5rem;
+}
+
+.hex-seam-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
 #hex-cut-depths label {
     text-align: center;
     font-size: 0.75rem;

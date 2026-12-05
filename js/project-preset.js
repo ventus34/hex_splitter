@@ -20,6 +20,7 @@ function settingsOnly(layout) {
     settings.imageMode = layout.imageMode;
     settings.cells = layout.cells.map(({ q, r, shape }) => ({ q, r, shape }));
     settings.panelExport = layout.panelExport;
+    settings.cornerSeams = layout.cornerSeams ?? [];
     return settings;
 }
 
