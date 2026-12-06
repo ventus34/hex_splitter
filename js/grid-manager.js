@@ -2,7 +2,7 @@ import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
 import { defaultPanelExport } from './panel-groups.js';
 import {
-    canonicalizeSeam, computeImageOffsets, oppositeSide,
+    canonicalizeSeam, computeImageOffsets, expandCellParts, oppositeSide,
     reconcileCornerSeams, seamKey, withSideCutDepth
 } from './corner-seams.js';
 import {
@@ -354,29 +354,35 @@ class GridManager {
         }
 
         for (const cell of this.cells.values()) {
-            let vertices;
-            if (frameEnable) {
-                const frame = FrameGenerator.getFrameVerticesMm(cell, this, frameWidth, frameClearance);
-                vertices = frame.outerVerticesMm;
-            } else {
-                vertices = this.getCellVertices(cell);
-            }
-
-            if (!vertices || vertices.length < 3 || ![bedX, bedY].every(value => Number.isFinite(value) && value > 0)) {
+            const parts = expandCellParts(cell, this.config);
+            if (!parts.length || ![bedX, bedY].every(value => Number.isFinite(value) && value > 0)) {
                 cell.exceedsBedSize = true;
                 continue;
             }
-
-            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-            for (const vertex of vertices) {
-                minX = Math.min(minX, vertex.x);
-                maxX = Math.max(maxX, vertex.x);
-                minY = Math.min(minY, vertex.y);
-                maxY = Math.max(maxY, vertex.y);
+            let exceeds = false;
+            for (const part of parts) {
+                const vertices = frameEnable
+                    ? FrameGenerator.getFrameVerticesMm(part, this, frameWidth, frameClearance).outerVerticesMm
+                    : HexMath.getCellVertices(part, this.config);
+                if (!vertices || vertices.length < 3) {
+                    exceeds = true;
+                    break;
+                }
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                for (const vertex of vertices) {
+                    minX = Math.min(minX, vertex.x);
+                    maxX = Math.max(maxX, vertex.x);
+                    minY = Math.min(minY, vertex.y);
+                    maxY = Math.max(maxY, vertex.y);
+                }
+                const width = maxX - minX;
+                const height = maxY - minY;
+                if (!((width <= bedX && height <= bedY) || (height <= bedX && width <= bedY))) {
+                    exceeds = true;
+                    break;
+                }
             }
-            const width = maxX - minX;
-            const height = maxY - minY;
-            cell.exceedsBedSize = !((width <= bedX && height <= bedY) || (height <= bedX && width <= bedY));
+            cell.exceedsBedSize = exceeds;
         }
     }
 }

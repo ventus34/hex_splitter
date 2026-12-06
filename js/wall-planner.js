@@ -1,6 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
-import { getCellSideCutDepth, getSideOutwardNormal, oppositeSide } from './corner-seams.js';
+import { expandCellParts, getCellSideCutDepth, getSideOutwardNormal, oppositeSide } from './corner-seams.js';
 
 class WallPlanner {
     constructor(canvasId, gridManager, imageProcessor) {
@@ -721,73 +721,116 @@ class WallPlanner {
         if (center.x < -margin || center.y < -margin ||
             center.x > this.canvas.width + margin || center.y > this.canvas.height + margin) return;
 
-        const vertices = this.gridManager.getCellVertices(cell);
-        if (!vertices.length) return;
-        const path = new Path2D();
-        let sumX = 0;
-        let sumY = 0;
-        vertices.forEach((vertex, index) => {
-            const { x, y } = this.worldToScreen(vertex.x, vertex.y);
-            if (index === 0) path.moveTo(x, y);
-            else path.lineTo(x, y);
-            sumX += x;
-            sumY += y;
-        });
-        path.closePath();
+        const isSplit = cell.shape?.kind === 'split';
+        const parts = isSplit ? expandCellParts(cell, this.gridManager.config) : [cell];
+        if (!parts.length) return;
 
         const ctx = this.ctx;
-        ctx.save();
-        const image = this.imageProcessor.getImage(cell.imageId);
-        if (image) {
-            const source = this.imageProcessor.getRotatedCanvasOrImage(image);
-            const width = nominal.width * this.zoom;
-            const height = nominal.height * this.zoom;
-            const x = center.x - width / 2;
-            const y = center.y - height / 2;
-            const crop = cell.cropRegion;
-            ctx.save();
-            ctx.clip(path);
-            if (crop) ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, x, y, width, height);
-            else ctx.drawImage(source, x, y, width, height);
-            ctx.restore();
-        } else {
-            ctx.fillStyle = 'rgba(128, 185, 232, 0.08)';
-            ctx.fill(path);
-        }
-
-        ctx.strokeStyle = 'rgba(128, 185, 232, 0.4)';
-        ctx.lineWidth = 1.5;
-        if (cell.exceedsBedSize) {
-            ctx.fillStyle = 'rgba(255, 23, 68, 0.12)';
-            ctx.fill(path);
-            ctx.strokeStyle = '#ff1744';
-            ctx.lineWidth = 2.5;
-            ctx.setLineDash([4, 4]);
-        }
-        ctx.stroke(path);
-        ctx.setLineDash([]);
-
         const key = cellKey(cell.q, cell.r);
         const selected = this.interactionMode === 'grid' && this.selectedCellKey === key;
-        if (selected || this.hoveredCellKey === key || (hoveredGroup && cell.groupId === hoveredGroup)) {
-            ctx.strokeStyle = '#9dc9ee';
-            ctx.lineWidth = 3;
+        const highlighted = selected || this.hoveredCellKey === key || (hoveredGroup && cell.groupId === hoveredGroup);
+        const image = this.imageProcessor.getImage(cell.imageId);
+        const source = image ? this.imageProcessor.getRotatedCanvasOrImage(image) : null;
+        const width = nominal.width * this.zoom;
+        const height = nominal.height * this.zoom;
+        const drawX = center.x - width / 2;
+        const drawY = center.y - height / 2;
+
+        for (const part of parts) {
+            const vertices = isSplit
+                ? HexMath.getCellVertices(part, this.gridManager.config)
+                : this.gridManager.getCellVertices(cell);
+            if (!vertices.length) continue;
+            const path = new Path2D();
+            let sumX = 0;
+            let sumY = 0;
+            vertices.forEach((vertex, index) => {
+                const { x, y } = this.worldToScreen(vertex.x, vertex.y);
+                if (index === 0) path.moveTo(x, y);
+                else path.lineTo(x, y);
+                sumX += x;
+                sumY += y;
+            });
+            path.closePath();
+
+            ctx.save();
+            if (source) {
+                const crop = part.cropRegion;
+                ctx.save();
+                ctx.clip(path);
+                if (crop) ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, drawX, drawY, width, height);
+                else ctx.drawImage(source, drawX, drawY, width, height);
+                ctx.restore();
+            } else {
+                ctx.fillStyle = 'rgba(128, 185, 232, 0.08)';
+                ctx.fill(path);
+            }
+
+            ctx.strokeStyle = 'rgba(128, 185, 232, 0.4)';
+            ctx.lineWidth = 1.5;
+            if (cell.exceedsBedSize) {
+                ctx.fillStyle = 'rgba(255, 23, 68, 0.12)';
+                ctx.fill(path);
+                ctx.strokeStyle = '#ff1744';
+                ctx.lineWidth = 2.5;
+                ctx.setLineDash([4, 4]);
+            }
             ctx.stroke(path);
+            ctx.setLineDash([]);
+
+            if (highlighted) {
+                ctx.strokeStyle = '#9dc9ee';
+                ctx.lineWidth = 3;
+                ctx.stroke(path);
+            }
+
+            if (nominal.width * this.zoom >= 18) {
+                const x = sumX / vertices.length;
+                const y = sumY / vertices.length;
+                ctx.font = `bold ${Math.max(10, Math.min(14, 12 * this.zoom))}px Inter, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const textWidth = ctx.measureText(part.label).width;
+                ctx.fillStyle = 'rgba(10, 12, 16, 0.7)';
+                ctx.fillRect(x - textWidth / 2 - 4, y - 8, textWidth + 8, 16);
+                ctx.fillStyle = '#9dc9ee';
+                ctx.fillText(part.label, x, y);
+            }
+            ctx.restore();
         }
 
-        if (nominal.width * this.zoom >= 18) {
-            const x = sumX / vertices.length;
-            const y = sumY / vertices.length;
-            ctx.font = `bold ${Math.max(10, Math.min(14, 12 * this.zoom))}px Inter, sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            const textWidth = ctx.measureText(cell.label).width;
-            ctx.fillStyle = 'rgba(10, 12, 16, 0.7)';
-            ctx.fillRect(x - textWidth / 2 - 4, y - 8, textWidth + 8, 16);
-            ctx.fillStyle = '#9dc9ee';
-            ctx.fillText(cell.label, x, y);
+        if (isSplit) {
+            const apothem = Math.sqrt(3) * hexSize / 2;
+            const u = getSideOutwardNormal(cell.shape.axis + 3, orientation);
+            const trimMm = cell.shape.trimMm ?? 0;
+            const d1 = -apothem + cell.shape.positionMm - trimMm;
+            const d2 = -apothem + cell.shape.positionMm + trimMm;
+            const p1 = this.worldToScreen(world.x + d1 * u.x, world.y + d1 * u.y);
+            const p2 = this.worldToScreen(world.x + d2 * u.x, world.y + d2 * u.y);
+            ctx.save();
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2;
+            if (trimMm > 0) {
+                ctx.beginPath();
+                ctx.setLineDash([4, 3]);
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+            }
+            const tick = trimMm > 0 ? 5 : Math.min(12, hexSize * this.zoom * 0.35);
+            const tx = -u.y * tick;
+            const ty = u.x * tick;
+            ctx.beginPath();
+            ctx.setLineDash(trimMm > 0 ? [] : [4, 3]);
+            ctx.moveTo(p1.x - tx, p1.y - ty);
+            ctx.lineTo(p1.x + tx, p1.y + ty);
+            if (trimMm > 0) {
+                ctx.moveTo(p2.x - tx, p2.y - ty);
+                ctx.lineTo(p2.x + tx, p2.y + ty);
+            }
+            ctx.stroke();
+            ctx.restore();
         }
-        ctx.restore();
     }
 
     /**

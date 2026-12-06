@@ -205,6 +205,7 @@
                                         <option value="full" data-i18n="shape_full">Full hex</option>
                                         <option value="half" data-i18n="shape_half">Half hex</option>
                                         <option value="cuts" data-i18n="shape_cuts">Custom cuts</option>
+                                        <option value="split" data-i18n="shape_split">Corner split (2 parts)</option>
                                         <option value="legacy" data-i18n="shape_legacy">Imported edge cut</option>
                                     </select>
                                     <div id="hex-half-side-field" class="hidden">
@@ -214,6 +215,26 @@
                                     <fieldset id="hex-cut-depths" class="hidden">
                                         <legend data-i18n="cut_depth_legend">Cut depth (mm)</legend>
                                     </fieldset>
+                                    <div id="hex-split-fields" class="hidden">
+                                        <div class="hex-split-row">
+                                            <label for="hex-split-axis" data-i18n="split_axis">Split across</label>
+                                            <select id="hex-split-axis" class="form-select form-select-sm"></select>
+                                        </div>
+                                        <div class="hex-split-inputs">
+                                            <label>
+                                                <span data-i18n="split_pos_mm">Split at (mm)</span>
+                                                <input id="hex-split-pos-mm" type="number" min="0.1" max="999" step="any" value="86.6" class="form-input form-input-sm">
+                                            </label>
+                                            <label>
+                                                <span data-i18n="split_pos_pct">Split at (%)</span>
+                                                <input id="hex-split-pos-pct" type="number" min="1" max="99" step="any" value="50" class="form-input form-input-sm">
+                                            </label>
+                                            <label>
+                                                <span data-i18n="split_trim_mm">Corner trim each side (mm)</span>
+                                                <input id="hex-split-trim-mm" type="number" min="0" max="999" step="any" value="0" class="form-input form-input-sm">
+                                            </label>
+                                        </div>
+                                    </div>
                                     <p id="hex-shape-status" class="field-info" aria-live="polite"></p>
                                     <button id="btn-apply-hex-shape" class="btn btn-primary btn-sm" type="button" data-i18n="apply_shape">Apply shape</button>
                                 </div>

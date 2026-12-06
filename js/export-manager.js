@@ -1,5 +1,6 @@
 import { getTileRaster } from './image-processor.js';
 import FrameGenerator from './frame-generator.js';
+import { expandCellParts } from './corner-seams.js';
 import { openArchiveOutput } from './archive-output.js';
 import ZipWriter from './zip-writer.js';
 import { i18n } from './i18n.js';
@@ -395,6 +396,7 @@ class ExportManager {
             withImages: true, filename: 'hexsplitter_heksy.zip', progress: 'generating_hex_images',
             selectEntries: snapshot => snapshot.grid.getActiveCells()
                 .filter(cell => cell.imageId)
+                .flatMap(cell => expandCellParts(cell, snapshot.grid.config))
                 .sort((a, b) => String(a.imageId).localeCompare(String(b.imageId)) || a.label.localeCompare(b.label)),
             preflight: (cells, grid) => cells.forEach(cell => this.assertCanvasSize(cell, grid)),
             generate: (cell, grid, processor) => this.renderTileBlob(cell, grid, processor)
@@ -415,11 +417,20 @@ class ExportManager {
             });
             const snapCell = snapshot.grid.getCell(cell.q, cell.r);
             if (!snapCell?.enabled || !snapCell.imageId) throw new Error(i18n.t('alert_no_images'));
-            this.assertCanvasSize(snapCell, snapshot.grid);
-            const output = await this.renderTileBlob(snapCell, snapshot.grid, snapshot.processor);
+            const parts = expandCellParts(snapCell, snapshot.grid.config);
+            if (!parts.length) throw new Error(i18n.t('export_empty_result'));
+            parts.forEach(part => this.assertCanvasSize(part, snapshot.grid));
             if (typeof globalThis.saveAs !== 'function') throw new Error('Download helper is unavailable.');
-            globalThis.saveAs(output.blob, output.name);
-            return { filename: output.name, bytes: output.blob.size };
+            const outputs = [];
+            let totalBytes = 0;
+            for (let i = 0; i < parts.length; i++) {
+                const output = await this.renderTileBlob(parts[i], snapshot.grid, snapshot.processor);
+                globalThis.saveAs(output.blob, output.name);
+                outputs.push(output.name);
+                totalBytes += output.blob.size;
+                if (i < parts.length - 1) await yieldToUI();
+            }
+            return { filename: outputs[0], filenames: outputs, bytes: totalBytes };
         } catch (error) {
             console.error('Single hex export failed:', error);
             alert(`${i18n.t('export_failed')} ${error.message}`);
@@ -553,6 +564,7 @@ class ExportManager {
         const base = numericInput('frame-sleeve-base', 1.2, 0.4, 20);
         return this.runExport({
             filename: `hexsplitter_ramki_${type}_stl.zip`, progress: 'generating_stl_frames',
+            selectEntries: snapshot => snapshot.grid.getActiveCells().flatMap(cell => expandCellParts(cell, snapshot.grid.config)),
             generate: (cell, grid) => {
                 const stl = FrameGenerator.generateFrameSTL(cell, grid, type, width, clearance, height, base);
                 if (!stl) throw new Error(i18n.t('export_invalid_frame'));

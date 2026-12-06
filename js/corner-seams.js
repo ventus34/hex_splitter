@@ -74,6 +74,80 @@ export function getSideOutwardNormal(side, orientation = 'flat-top') {
     };
 }
 
+export function getSplitCellParts(cell, config) {
+    const shape = cell?.shape;
+    if (!shape || shape.kind !== 'split' || !config) return [];
+    const { axis, positionMm, trimMm = 0 } = shape;
+    if (!Number.isInteger(axis) || axis < 0 || axis > 2 ||
+        !Number.isFinite(positionMm) || positionMm <= 0 ||
+        !Number.isFinite(trimMm) || trimMm < 0 ||
+        !Number.isFinite(config.hexSize) || config.hexSize <= 0) {
+        return [];
+    }
+
+    const flatWidth = Math.sqrt(3) * config.hexSize;
+    const sideA = axis;
+    const sideB = axis + 3;
+    const depths1 = Array(6).fill(0);
+    depths1[sideB] = (flatWidth - positionMm) + trimMm;
+    const depths2 = Array(6).fill(0);
+    depths2[sideA] = positionMm + trimMm;
+    if (depths1[sideB] < 0 || depths2[sideA] < 0) return [];
+
+    const shape1 = depths1.some(Boolean) ? { kind: 'cuts', depths: depths1 } : { kind: 'full' };
+    const shape2 = depths2.some(Boolean) ? { kind: 'cuts', depths: depths2 } : { kind: 'full' };
+    const vertices1 = HexMath.getCellVertices({ ...cell, shape: shape1 }, config);
+    const vertices2 = HexMath.getCellVertices({ ...cell, shape: shape2 }, config);
+    if (vertices1.length < 3 || vertices2.length < 3) return [];
+
+    const u = getSideOutwardNormal(sideB, config.orientation);
+    return [
+        {
+            partIndex: 0,
+            suffix: '_1',
+            label: `${cell.label}_1`,
+            shape: shape1,
+            vertices: vertices1,
+            imageOffsetMm: { x: 0, y: 0 }
+        },
+        {
+            partIndex: 1,
+            suffix: '_2',
+            label: `${cell.label}_2`,
+            shape: shape2,
+            vertices: vertices2,
+            imageOffsetMm: { x: -2 * trimMm * u.x, y: -2 * trimMm * u.y }
+        }
+    ];
+}
+
+export function expandCellParts(cell, config) {
+    if (!cell || cell.shape?.kind !== 'split') return [cell];
+    const parts = getSplitCellParts(cell, config);
+    if (!parts.length) return [];
+    const nominal = HexMath.getHexDimensions(config.hexSize, config.orientation);
+    return parts.map(part => {
+        let cropRegion = cell.cropRegion ?? null;
+        if (cropRegion && (part.imageOffsetMm.x !== 0 || part.imageOffsetMm.y !== 0)) {
+            const scaleX = cropRegion.w / nominal.width;
+            const scaleY = cropRegion.h / nominal.height;
+            cropRegion = {
+                ...cropRegion,
+                x: cropRegion.x + part.imageOffsetMm.x * scaleX,
+                y: cropRegion.y + part.imageOffsetMm.y * scaleY
+            };
+        }
+        return {
+            ...cell,
+            label: part.label,
+            shape: part.shape,
+            cropRegion,
+            splitPartIndex: part.partIndex,
+            sourceShape: cell.shape
+        };
+    });
+}
+
 function layoutCellMap(config, savedCells) {
     if (config.topology === 'explicit') {
         return new Map((savedCells || []).map(cell => [cellKey(cell.q, cell.r), { ...cell, enabled: cell.enabled !== false }]));

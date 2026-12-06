@@ -1,5 +1,6 @@
 import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
+import { expandCellParts } from './corner-seams.js';
 import { parseBoundedNumber } from './project-validation.js';
 
 class PreviewRenderer {
@@ -186,6 +187,7 @@ class PreviewRenderer {
         this.drawBackground(w, h);
 
         const activeCells = this.gridManager.getActiveCells();
+        const renderCells = activeCells.flatMap(cell => expandCellParts(cell, this.gridManager.config));
         const hexSize = this.gridManager.config.hexSize;
         const orientation = this.gridManager.config.orientation;
         const stagger = this.gridManager.config.stagger || 'left';
@@ -200,18 +202,21 @@ class PreviewRenderer {
             const frameWidth = this.readNumberInput('frame-width', 2);
             const clearance = this.readNumberInput('frame-clearance', 0.2);
             const frameColor = document.getElementById('frame-color').value || '#1a1a1a';
-            activeCells.forEach(cell => {
+            renderCells.forEach(cell => {
                 this.drawFrame(drawCtx, cell, gap, frameType, frameWidth, clearance, frameColor);
             });
         }
 
         // 3. Rysuj obrazy heksów
-        activeCells.forEach(cell => {
+        renderCells.forEach(cell => {
             const posMm = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
             const screenCenter = this.worldToScreen(posMm.x, posMm.y);
 
             const shift = HexMath.getGapTranslation(cell, this.gridManager.config, gap);
-            const vertices = this.gridManager.getCellVertices(cell).map(v => this.worldToScreen(v.x + shift.x, v.y + shift.y));
+            const rawVertices = cell.sourceShape?.kind === 'split'
+                ? HexMath.getCellVertices(cell, this.gridManager.config)
+                : this.gridManager.getCellVertices(cell);
+            const vertices = rawVertices.map(v => this.worldToScreen(v.x + shift.x, v.y + shift.y));
             if (!vertices.length) return;
 
             drawCtx.save();
@@ -258,8 +263,10 @@ class PreviewRenderer {
 
         // 6. Rysuj etykiety (na samym końcu, zawsze na głównym płótnie, by były ostre)
         if (this.options.showLabels) {
-            activeCells.forEach(cell => {
-                const vertices = this.gridManager.getCellVertices(cell);
+            renderCells.forEach(cell => {
+                const vertices = cell.sourceShape?.kind === 'split'
+                    ? HexMath.getCellVertices(cell, this.gridManager.config)
+                    : this.gridManager.getCellVertices(cell);
                 if (!vertices.length) return;
                 const shift = HexMath.getGapTranslation(cell, this.gridManager.config, gap);
                 const center = vertices.reduce((sum, point) => ({

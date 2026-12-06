@@ -1,6 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
-import { getCellSideCutDepth, oppositeSide, withSideCutDepth } from './corner-seams.js';
+import { getCellSideCutDepth, getSplitCellParts, oppositeSide, withSideCutDepth } from './corner-seams.js';
 import { i18n } from './i18n.js';
 
 export default class GridEditor {
@@ -24,6 +24,11 @@ export default class GridEditor {
         this.halfField = document.getElementById('hex-half-side-field');
         this.halfSide = document.getElementById('hex-half-side');
         this.cuts = document.getElementById('hex-cut-depths');
+        this.splitFields = document.getElementById('hex-split-fields');
+        this.splitAxis = document.getElementById('hex-split-axis');
+        this.splitPosMm = document.getElementById('hex-split-pos-mm');
+        this.splitPosPct = document.getElementById('hex-split-pos-pct');
+        this.splitTrimMm = document.getElementById('hex-split-trim-mm');
         this.preview = document.getElementById('hex-shape-preview');
         this.status = document.getElementById('hex-shape-status');
         this.applyButton = document.getElementById('btn-apply-hex-shape');
@@ -58,6 +63,8 @@ export default class GridEditor {
         this.details.addEventListener('toggle', () => {
             if (this.details.open && this.selected) this.updateDraft();
         });
+        this.splitPosMm?.addEventListener('input', () => this.syncSplitPercentFromMm());
+        this.splitPosPct?.addEventListener('input', () => this.syncSplitMmFromPercent());
         this.seamNeighbor?.addEventListener('change', () => {
             this.loadSeamDepth();
             this.updateSeamDraft();
@@ -118,9 +125,32 @@ export default class GridEditor {
             return button;
         }));
         this.depths.forEach((input, side) => input.setAttribute('aria-label', i18n.t('cut_depth', { side: side + 1 })));
+        this.refreshSplitAxisOptions();
         if (previous !== this.selected) this.loadShape();
         this.updateDraft();
         this.refreshSeamUI(previous === this.selected);
+    }
+
+    refreshSplitAxisOptions() {
+        if (!this.splitAxis) return;
+        const previous = this.splitAxis.value;
+        const orientation = this.grid.config.orientation;
+        const options = [0, 1, 2].map(axis => {
+            const pair = `${axis + 1} / ${axis + 4}`;
+            if (orientation === 'pointy-top' && axis === 2) {
+                return [String(axis), i18n.t('split_axis_vertical', { pair })];
+            }
+            if (orientation === 'flat-top' && axis === 1) {
+                return [String(axis), i18n.t('split_axis_horizontal', { pair })];
+            }
+            return [String(axis), i18n.t('split_axis_pair', { pair })];
+        });
+        this.splitAxis.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+        if (previous !== '' && options.some(([value]) => value === previous)) {
+            this.splitAxis.value = previous;
+        } else {
+            this.splitAxis.value = orientation === 'flat-top' ? '1' : '2';
+        }
     }
 
     keepPosition(change) {
@@ -158,13 +188,38 @@ export default class GridEditor {
         const shape = this.selected.shape;
         const halfDepth = Math.round(Math.sqrt(3) * this.grid.config.hexSize / 2 * 100) / 100;
         const isHalf = shape?.kind === 'half';
+        const isSplit = shape?.kind === 'split';
         const depths = isHalf
             ? Array.from({ length: 6 }, (_, side) => side === shape.side ? halfDepth : 0)
             : (shape?.depths ?? Array(6).fill(0));
-        this.shapeMode.options[3].hidden = shape?.kind !== 'legacy';
+        const legacyOption = this.shapeMode.querySelector('option[value="legacy"]');
+        if (legacyOption) legacyOption.hidden = shape?.kind !== 'legacy';
         this.shapeMode.value = shape?.kind ?? 'full';
         this.halfSide.value = String(isHalf ? shape.side : 0);
         this.depths.forEach((input, side) => { input.value = String(depths[side]); });
+        if (this.splitAxis && this.splitPosMm && this.splitTrimMm) {
+            const defaultAxis = this.grid.config.orientation === 'flat-top' ? 1 : 2;
+            this.splitAxis.value = String(isSplit ? shape.axis : defaultAxis);
+            this.splitPosMm.value = String(roundMetric(isSplit ? shape.positionMm : halfDepth, 2));
+            this.syncSplitPercentFromMm();
+            this.splitTrimMm.value = String(roundMetric(isSplit ? (shape.trimMm ?? 0) : 0, 2));
+        }
+    }
+
+    syncSplitPercentFromMm() {
+        if (!this.splitPosMm || !this.splitPosPct) return;
+        const mm = Number(this.splitPosMm.value);
+        const flatWidth = this.getSeamFlatWidth();
+        if (!Number.isFinite(mm) || mm <= 0 || !flatWidth) return;
+        this.splitPosPct.value = String(roundMetric((mm / flatWidth) * 100, 1));
+    }
+
+    syncSplitMmFromPercent() {
+        if (!this.splitPosMm || !this.splitPosPct) return;
+        const pct = Number(this.splitPosPct.value);
+        const flatWidth = this.getSeamFlatWidth();
+        if (!Number.isFinite(pct) || pct <= 0 || !flatWidth) return;
+        this.splitPosMm.value = String(roundMetric((pct / 100) * flatWidth, 2));
     }
 
     readDraft() {
@@ -177,6 +232,16 @@ export default class GridEditor {
         if (this.shapeMode.value === 'half') {
             return { kind: 'half', side: Number(this.halfSide.value) };
         }
+        if (this.shapeMode.value === 'split') {
+            if (!this.splitPosMm?.validity.valid || !this.splitTrimMm?.validity.valid) return null;
+            const axis = Number(this.splitAxis.value);
+            const positionMm = Number(this.splitPosMm.value);
+            const trimMm = Number(this.splitTrimMm.value);
+            if (!Number.isInteger(axis) || axis < 0 || axis > 2 ||
+                !Number.isFinite(positionMm) || positionMm <= 0 || positionMm >= 1000 ||
+                !Number.isFinite(trimMm) || trimMm < 0 || trimMm >= 1000) return null;
+            return { kind: 'split', axis, positionMm, trimMm };
+        }
         return { kind: this.shapeMode.value };
     }
 
@@ -184,6 +249,23 @@ export default class GridEditor {
         const shape = this.readDraft();
         this.halfField.classList.toggle('hidden', this.shapeMode.value !== 'half');
         this.cuts.classList.toggle('hidden', this.shapeMode.value !== 'cuts');
+        this.splitFields?.classList.toggle('hidden', this.shapeMode.value !== 'split');
+        if (this.shapeMode.value === 'split') {
+            const parts = shape ? getSplitCellParts({ ...this.selected, shape }, this.grid.config) : [];
+            const valid = parts.length === 2;
+            this.applyButton.disabled = !this.canEdit() || !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
+            if (valid) {
+                const dim1 = dimensions(HexMath.getPolygonBounds(parts[0].vertices));
+                const dim2 = dimensions(HexMath.getPolygonBounds(parts[1].vertices));
+                this.status.textContent = i18n.t('split_dimensions', {
+                    w1: dim1.width, h1: dim1.height, w2: dim2.width, h2: dim2.height
+                });
+            } else {
+                this.status.textContent = i18n.t('split_invalid');
+            }
+            if (this.details.open) this.drawDraft([], parts);
+            return;
+        }
         const vertices = shape ? HexMath.getCellVertices({ ...this.selected, shape }, this.grid.config) : [];
         const valid = vertices.length >= 3;
         this.applyButton.disabled = !this.canEdit() || !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
@@ -344,7 +426,7 @@ export default class GridEditor {
         this.onChange({ topology: false, remapImages: true });
     }
 
-    drawDraft(vertices) {
+    drawDraft(vertices, splitParts = null) {
         const { width, height } = this.preview;
         const ctx = this.preview.getContext('2d');
         const config = this.grid.config;
@@ -367,7 +449,22 @@ export default class GridEditor {
         ctx.setLineDash([3, 2]);
         ctx.stroke();
         ctx.setLineDash([]);
-        if (vertices.length) {
+        if (splitParts?.length) {
+            const fills = ['#80b9e8', '#5ec2a6'];
+            splitParts.forEach((part, idx) => {
+                const poly = points(part.vertices);
+                trace(poly);
+                ctx.fillStyle = fills[idx % fills.length];
+                ctx.fill();
+                const cx = poly.reduce((sum, [px]) => sum + px / poly.length, 0);
+                const cy = poly.reduce((sum, [, py]) => sum + py / poly.length, 0);
+                ctx.fillStyle = '#0f141d';
+                ctx.font = 'bold 11px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(idx + 1), cx, cy);
+            });
+        } else if (vertices.length) {
             trace(points(vertices));
             ctx.fillStyle = '#80b9e8';
             ctx.fill();

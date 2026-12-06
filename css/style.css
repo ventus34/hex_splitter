@@ -1544,6 +1544,43 @@ body {
     flex-wrap: wrap;
 }
 
+#hex-split-fields {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+}
+
+.hex-split-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+}
+
+#hex-split-axis {
+    width: auto;
+    min-width: 8rem;
+}
+
+.hex-split-inputs {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.hex-split-inputs label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+}
+
+.hex-split-inputs input {
+    width: 5.5rem;
+}
+
 #hex-cut-depths label {
     text-align: center;
     font-size: 0.75rem;

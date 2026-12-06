@@ -505,6 +505,27 @@ const HexMath = {
             return this.clipHexSides(vertices, vertices, cell.shape.depths);
         }
 
+        if (cell.shape?.kind === 'split') {
+            const { axis, positionMm, trimMm = 0 } = cell.shape;
+            if (!Number.isInteger(axis) || axis < 0 || axis > 2 ||
+                !Number.isFinite(positionMm) || positionMm <= 0 ||
+                !Number.isFinite(trimMm) || trimMm < 0) return [];
+            const scale = customSize && Number.isFinite(gridConfig.hexSize) && gridConfig.hexSize > 0
+                ? size / gridConfig.hexSize
+                : 1;
+            const flatWidth = Math.sqrt(3) * size;
+            const pos = positionMm * scale;
+            const trim = trimMm * scale;
+            const depths1 = Array(6).fill(0);
+            depths1[axis + 3] = (flatWidth - pos) + trim;
+            const depths2 = Array(6).fill(0);
+            depths2[axis] = pos + trim;
+            if (depths1[axis + 3] < 0 || depths2[axis] < 0) return [];
+            const poly1 = this.clipHexSides(vertices, vertices, depths1);
+            const poly2 = this.clipHexSides(vertices, vertices, depths2);
+            return poly1.length >= 3 && poly2.length >= 3 ? vertices : [];
+        }
+
         if (this.isLegacyShape(cell, gridConfig)) {
             const clipConfig = {
                 columns: gridConfig.columns,

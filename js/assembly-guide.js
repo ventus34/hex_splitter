@@ -1,5 +1,6 @@
 import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
+import { expandCellParts } from './corner-seams.js';
 import { i18n } from './i18n.js';
 import { cellKey } from './grid-topology.js';
 
@@ -25,6 +26,11 @@ function formatDepth(depth) {
 }
 
 function describeShape(cell, hexSize) {
+    if (cell.sourceShape?.kind === 'split') {
+        const part = (cell.splitPartIndex ?? 0) + 1;
+        const trim = cell.sourceShape.trimMm ? `, ±${formatDepth(cell.sourceShape.trimMm)} mm` : '';
+        return i18n.t('shape_split_detail', { part, pos: formatDepth(cell.sourceShape.positionMm), trim });
+    }
     if (cell.shape?.kind === 'legacy') return i18n.t('shape_legacy');
     if (cell.shape?.kind === 'half') {
         const depth = formatDepth(Math.sqrt(3) * hexSize / 2);
@@ -103,13 +109,13 @@ export default class AssemblyGuide {
         grid.panelExport.groups.forEach((group, index) => {
             for (const { q, r } of group.cells) panels.set(cellKey(q, r), index + 1);
         });
-        const items = cells.map(cell => ({
-            cell,
-            tile: grid.getCellVertices(cell),
-            frame: frameEnable ? FrameGenerator.getFrameVerticesMm(cell, grid, frameWidth, frameClearance) : null,
-            panel: panels.get(cellKey(cell.q, cell.r))
+        const items = cells.flatMap(cell => expandCellParts(cell, grid.config)).map(part => ({
+            cell: part,
+            tile: part.sourceShape?.kind === 'split' ? HexMath.getCellVertices(part, grid.config) : grid.getCellVertices(part),
+            frame: frameEnable ? FrameGenerator.getFrameVerticesMm(part, grid, frameWidth, frameClearance) : null,
+            panel: panels.get(cellKey(part.q, part.r))
         }));
-        document.getElementById('inst-stat-total').textContent = cells.length;
+        document.getElementById('inst-stat-total').textContent = items.length;
         document.getElementById('inst-stat-dimensions').textContent = dimensions(grid.getBoundingBoxMm());
         document.getElementById('inst-stat-hexsize').textContent = `${hexSize} mm`;
         document.getElementById('inst-stat-gap').textContent = `${gap} mm`;

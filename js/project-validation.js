@@ -184,6 +184,15 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
                 const side = cell.shape.side;
                 requireCondition(Number.isInteger(side) && side >= 0 && side <= 5, 'Niepoprawny bok cięcia heksa.');
                 cell.shape = { kind: 'half', side };
+            } else if (cell.shape.kind === 'split') {
+                const { axis, positionMm } = cell.shape;
+                const trimMm = cell.shape.trimMm ?? 0;
+                requireCondition(Number.isInteger(axis) && axis >= 0 && axis <= 2, 'Niepoprawna oś podziału heksa.');
+                requireCondition(isFiniteNumber(positionMm) && positionMm > 0 && positionMm < 1000, 'Niepoprawna pozycja podziału heksa.');
+                requireCondition(isFiniteNumber(trimMm) && trimMm >= 0 && trimMm < 1000, 'Niepoprawne przycięcie narożnikowe heksa.');
+                cell.shape = { kind: 'split', axis, positionMm, trimMm };
+                requireCondition(HexMath.getCellVertices(cell, { hexSize, gap: 2, ...grid, orientation }).length >= 3,
+                    'Podział usuwa część heksa.');
             } else {
                 requireCondition(['legacy', 'full'].includes(cell.shape.kind), 'Nieznany kształt heksa.');
                 if (cell.shape.kind === 'legacy') {
