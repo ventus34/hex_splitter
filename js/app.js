@@ -130,6 +130,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const inputHexSize = document.getElementById('hex-size');
     const selectOrientation = document.getElementById('hex-orientation');
     const selectStagger = document.getElementById('hex-stagger');
+    const gridGeometryWarning = document.getElementById('grid-geometry-warning');
     const inputGap = document.getElementById('hex-gap');
     const selectDpi = document.getElementById('export-dpi');
     const selectFormat = document.getElementById('export-format');
@@ -227,6 +228,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
     }
 
+    function updateGridOptions() {
+        const { hexSize, orientation, stagger, gap } = gridManager.config;
+        gridManager.updateConfig({ ...readConfigFromUI(), hexSize, orientation, stagger, gap });
+    }
+
     function updateFrameWidthSync() {
         if (chkSyncFrameWidth) {
             if (chkSyncFrameWidth.checked) {
@@ -241,8 +247,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 
     function updateHexDimensionLabels() {
-        const size = readNumberInput(inputHexSize, 100, 10, 500);
-        const { width, height } = HexMath.getHexDimensions(size, selectOrientation.value);
+        const { hexSize, orientation } = gridManager.config;
+        const { width, height } = HexMath.getHexDimensions(hexSize, orientation);
         const format = new Intl.NumberFormat(i18n.locale, { maximumFractionDigits: 1 });
         valHexFlatWidth.textContent = format.format(width);
         valHexTotalHeight.textContent = format.format(height);
@@ -250,14 +256,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function buildProjectLayout() {
         const config = readConfigFromUI();
+        const { hexSize, orientation, stagger, gap } = gridManager.config;
         return {
             grid: {
                 columns: config.columns,
                 rows: config.rows,
-                hexSize: config.hexSize,
-                orientation: selectOrientation.value,
-                stagger: selectStagger.value,
-                gap: config.gap,
+                hexSize,
+                orientation,
+                stagger,
+                gap,
                 dpi: config.dpi,
                 exportFormat: selectFormat.value,
                 exportQuality: Math.round(config.exportQuality * 100),
@@ -336,6 +343,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             columns: readNumberInput(inputCols, 4, 1, 25, true),
             rows: readNumberInput(inputRows, 3, 1, 25, true)
         });
+        gridGeometryWarning.hidden = true;
         gridEditor.setSelection(null);
         panelController.resetSelection();
         panelController.setMode('grid');
@@ -456,11 +464,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         preview.scheduleRender();
     }
 
-    function handleGridConfigChange() {
+    function handleGridConfigChange(event) {
         const selected = planner.getSelectedCell();
         const previous = gridManager.config;
         updateFrameWidthSync();
-        gridManager.updateConfig(readConfigFromUI());
+        if (!gridManager.updateConfig(readConfigFromUI())) {
+            if (event?.target !== inputHexSize) inputHexSize.value = String(previous.hexSize);
+            selectOrientation.value = previous.orientation;
+            selectStagger.value = previous.stagger;
+            inputGap.value = String(previous.gap);
+            updateFrameWidthSync();
+            gridGeometryWarning.hidden = false;
+            return;
+        }
+        gridGeometryWarning.hidden = true;
         const current = gridManager.config;
         if (current.orientation !== previous.orientation) {
             updateStaggerDropdownLabels();
@@ -478,6 +495,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     [inputHexSize, selectOrientation, selectStagger, inputGap, selectDpi].forEach(input => {
         input.addEventListener('input', handleGridConfigChange);
+    });
+    inputHexSize.addEventListener('change', () => {
+        inputHexSize.value = String(gridManager.config.hexSize);
     });
 
     if (selectFormat) {
@@ -510,7 +530,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             container.classList.add('hidden');
         }
         
-        gridManager.updateConfig(readConfigFromUI());
+        updateGridOptions();
         checkBedVolumeAlert();
         planner.scheduleRender();
         preview.scheduleRender();
@@ -520,7 +540,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chkBedVerify.addEventListener('change', handleBedVerifyChange);
     [inputBedX, inputBedY].forEach(input => {
         input.addEventListener('input', () => {
-            gridManager.updateConfig(readConfigFromUI());
+            updateGridOptions();
             checkBedVolumeAlert();
             planner.scheduleRender();
             preview.scheduleRender();
@@ -550,7 +570,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         txtFrameColorHex.textContent = inputFrameColor.value.toUpperCase();
         
         // Zaktualizuj i przelicz weryfikację stołu pod kątem ramek
-        gridManager.updateConfig(readConfigFromUI());
+        updateGridOptions();
         checkBedVolumeAlert();
         
         preview.options.showFrames = chkFrameEnable.checked;
@@ -1256,7 +1276,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             } else {
                 frameSettingsSub.classList.add('hidden');
             }
-            gridManager.updateConfig(readConfigFromUI());
+            updateGridOptions();
             checkBedVolumeAlert();
             planner.scheduleRender();
         }
@@ -1607,6 +1627,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Update view controls without firing edit handlers or writing an intermediate layout.
     function syncProjectUI() {
+        gridGeometryWarning.hidden = true;
         updateFrameWidthSync();
         document.querySelector('.id-bed-settings-container')?.classList.toggle('hidden', !chkBedVerify.checked);
         frameSettingsSub.classList.toggle('hidden', !chkFrameEnable.checked);

@@ -20,22 +20,17 @@ export function seamKey(a, b) {
     return `${first.q},${first.r}|${second.q},${second.r}`;
 }
 
-export function canonicalizeSeam(a, b, side, depthMm) {
+export function canonicalizeSeam(a, b, side, depthMm, baseDepths) {
     const firstBeforeSecond = a.q < b.q || (a.q === b.q && a.r <= b.r);
-    if (firstBeforeSecond) {
-        return {
-            a: { q: a.q, r: a.r },
-            b: { q: b.q, r: b.r },
-            side,
-            depthMm
-        };
-    }
-    return {
-        a: { q: b.q, r: b.r },
-        b: { q: a.q, r: a.r },
-        side: oppositeSide(side),
+    const [first, second] = firstBeforeSecond ? [a, b] : [b, a];
+    const seam = {
+        a: { q: first.q, r: first.r },
+        b: { q: second.q, r: second.r },
+        side: firstBeforeSecond ? side : oppositeSide(side),
         depthMm
     };
+    if (baseDepths?.some(Boolean)) seam.baseDepths = firstBeforeSecond ? [...baseDepths] : [...baseDepths].reverse();
+    return seam;
 }
 
 export function getCellSideCutDepth(cell, side, hexSize) {
@@ -61,6 +56,42 @@ export function withSideCutDepth(shape, side, depthMm, hexSize) {
     }
     depths[side] = depthMm;
     return depths.some(Boolean) ? { kind: 'cuts', depths } : { kind: 'full' };
+}
+
+export function getCornerSeamSide(seam, cell) {
+    if (seam.a.q === cell.q && seam.a.r === cell.r) return seam.side;
+    if (seam.b.q === cell.q && seam.b.r === cell.r) return oppositeSide(seam.side);
+    return null;
+}
+
+function getSeamEdges(seam, cells) {
+    return [seam.a, seam.b].map(({ q, r }, index) => ({
+        cell: cells.get(cellKey(q, r)),
+        side: index === 0 ? seam.side : oppositeSide(seam.side),
+        baseDepth: seam.baseDepths?.[index] ?? 0
+    }));
+}
+
+export function applyCornerSeamCuts(seam, cells, hexSize) {
+    const baseDepths = getSeamEdges(seam, cells).map(({ cell, side }) => {
+        const depth = getCellSideCutDepth(cell, side, hexSize);
+        cell.shape = withSideCutDepth(cell.shape, side, seam.depthMm, hexSize);
+        return depth;
+    });
+    return baseDepths.some(Boolean) ? { ...seam, baseDepths } : seam;
+}
+
+export function clearCornerSeamCuts(seam, cells, config, editedCell = null) {
+    const { hexSize } = config;
+    for (const { cell, side, baseDepth } of getSeamEdges(seam, cells)) {
+        if (cell?.shape?.kind !== 'cuts' || cell === editedCell) continue;
+        if (getCellSideCutDepth(cell, side, hexSize) !== seam.depthMm) continue;
+        const restored = withSideCutDepth(cell.shape, side, baseDepth, hexSize);
+        // A subsequent cut can make the original depth incompatible with the remaining tile.
+        cell.shape = HexMath.getCellVertices({ ...cell, shape: restored }, config).length >= 3
+            ? restored
+            : withSideCutDepth(cell.shape, side, 0, hexSize);
+    }
 }
 
 export function getSideOutwardNormal(side, orientation = 'flat-top') {
@@ -142,6 +173,7 @@ export function expandCellParts(cell, config) {
             label: part.label,
             shape: part.shape,
             cropRegion,
+            imageOffsetMm: part.imageOffsetMm,
             splitPartIndex: part.partIndex,
             sourceShape: cell.shape
         };
@@ -193,6 +225,10 @@ export function validateCornerSeams(seams, config = {}, savedCells = []) {
         if (typeof seam.depthMm !== 'number' || !Number.isFinite(seam.depthMm) || seam.depthMm <= 0 || seam.depthMm >= 1000) {
             fail('SEAM_INVALID_DEPTH', 'Corner seam cut depth must be positive and less than 1000 mm.');
         }
+        if (seam.baseDepths !== undefined && (!Array.isArray(seam.baseDepths) || seam.baseDepths.length !== 2 ||
+            [...seam.baseDepths].some(depth => !Number.isFinite(depth) || depth < 0 || depth >= 1000))) {
+            fail('SEAM_INVALID_DEPTH', 'Invalid depths for the original cuts under the corner seam.');
+        }
         const cellA = available.get(cellKey(seam.a.q, seam.a.r));
         const cellB = available.get(cellKey(seam.b.q, seam.b.r));
         if (!cellA?.enabled || !cellB?.enabled) {
@@ -202,7 +238,7 @@ export function validateCornerSeams(seams, config = {}, savedCells = []) {
         if (!offset || seam.a.q + offset.q !== seam.b.q || seam.a.r + offset.r !== seam.b.r) {
             fail('SEAM_NOT_ADJACENT', 'Corner seam hexes must share the specified edge.');
         }
-        const canonical = canonicalizeSeam(seam.a, seam.b, seam.side, seam.depthMm);
+        const canonical = canonicalizeSeam(seam.a, seam.b, seam.side, seam.depthMm, seam.baseDepths);
         const key = seamKey(canonical.a, canonical.b);
         if (seen.has(key)) {
             fail('SEAM_DUPLICATE', 'Duplicate corner seam between the same pair of hexes.');
@@ -301,29 +337,17 @@ export function computeImageOffsets(cells, cornerSeams, config) {
         components.push(compCells);
     }
 
-    const positions = new Map();
-    for (const cell of cellList) {
-        positions.set(
-            cellKey(cell.q, cell.r),
-            HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger)
-        );
-    }
-
-    let rootComp = 0;
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const cell of cellList) {
-        const key = cellKey(cell.q, cell.r);
-        const pos = positions.get(key);
-        if (pos.x < minX - 1e-9 || (Math.abs(pos.x - minX) <= 1e-9 && pos.y < minY)) {
-            minX = pos.x;
-            minY = pos.y;
-            rootComp = componentOf.get(key);
-        }
-    }
+    const positions = new Map(cellList.map(({ q, r }) => [
+        cellKey(q, r), HexMath.axialToPixel(q, r, hexSize, orientation, gap, stagger)
+    ]));
+    const positionOrder = [...positions.keys()].sort((a, b) => {
+        const first = positions.get(a);
+        const second = positions.get(b);
+        return Math.abs(first.x - second.x) > 1e-9 ? first.x - second.x : first.y - second.y;
+    });
 
     const compAdj = Array.from({ length: components.length }, () => []);
-    const sameCompSeams = [];
+    const planes = [];
     for (const entry of activeSeams) {
         const { seam, cellA, cellB, dA, dB } = entry;
         const u = getSideOutwardNormal(seam.side, orientation);
@@ -335,21 +359,40 @@ export function computeImageOffsets(cells, cornerSeams, config) {
             compAdj[compA].push({ to: compB, dx: deltaAB.x, dy: deltaAB.y });
             compAdj[compB].push({ to: compA, dx: -deltaAB.x, dy: -deltaAB.y });
         } else {
-            sameCompSeams.push({ cellA, cellB, u, deltaAB, compId: compA });
+            const posA = positions.get(cellKey(cellA.q, cellA.r));
+            const posB = positions.get(cellKey(cellB.q, cellB.r));
+            const midX = (posA.x + posB.x) / 2;
+            const midY = (posA.y + posB.y) / 2;
+            const axis = seam.side % 3;
+            const normal = getSideOutwardNormal(axis, orientation);
+            const distance = midX * normal.x + midY * normal.y;
+            let plane = planes.find(plane => plane.compId === compA && plane.axis === axis &&
+                Math.abs(plane.distance - distance) <= 1e-6);
+            if (!plane) {
+                plane = { compId: compA, axis, distance, normal, direction: u, seams: [] };
+                planes.push(plane);
+            }
+            const along = -midX * normal.y + midY * normal.x;
+            plane.seams.push({ along, shift });
         }
     }
 
     const compOffsets = Array.from({ length: components.length }, () => ({ x: 0, y: 0 }));
-    const visitedComp = new Set([rootComp]);
-    const queue = [rootComp];
-    for (let i = 0; i < queue.length; i++) {
-        const comp = queue[i];
-        const base = compOffsets[comp];
-        for (const edge of compAdj[comp]) {
-            if (visitedComp.has(edge.to)) continue;
-            visitedComp.add(edge.to);
-            compOffsets[edge.to] = { x: base.x + edge.dx, y: base.y + edge.dy };
-            queue.push(edge.to);
+    const visitedComp = new Set();
+    for (const key of positionOrder) {
+        const root = componentOf.get(key);
+        if (visitedComp.has(root)) continue;
+        const queue = [root];
+        visitedComp.add(root);
+        for (let i = 0; i < queue.length; i++) {
+            const comp = queue[i];
+            const base = compOffsets[comp];
+            for (const edge of compAdj[comp]) {
+                if (visitedComp.has(edge.to)) continue;
+                visitedComp.add(edge.to);
+                compOffsets[edge.to] = { x: base.x + edge.dx, y: base.y + edge.dy };
+                queue.push(edge.to);
+            }
         }
     }
 
@@ -359,19 +402,20 @@ export function computeImageOffsets(cells, cornerSeams, config) {
         offsets.set(key, { x: base.x, y: base.y });
     }
 
-    for (const { cellA, cellB, u, deltaAB, compId } of sameCompSeams) {
-        const posA = positions.get(cellKey(cellA.q, cellA.r));
-        const posB = positions.get(cellKey(cellB.q, cellB.r));
-        const midX = (posA.x + posB.x) / 2;
-        const midY = (posA.y + posB.y) / 2;
+    // A continuous fold may cross several edges. Apply its shift once, using
+    // the nearest cut along the fold when neighboring depths differ.
+    for (const { compId, distance, normal, direction, seams } of planes) {
+        const sign = normal.x * direction.x + normal.y * direction.y;
         for (const cell of components[compId]) {
             const key = cellKey(cell.q, cell.r);
-            const pos = positions.get(key);
-            if ((pos.x - midX) * u.x + (pos.y - midY) * u.y > 1e-6) {
-                const current = offsets.get(key);
-                current.x += deltaAB.x;
-                current.y += deltaAB.y;
-            }
+            const { x, y } = positions.get(key);
+            if ((x * normal.x + y * normal.y - distance) * sign <= 1e-6) continue;
+            const along = -x * normal.y + y * normal.x;
+            const nearest = seams.reduce((best, seam) =>
+                Math.abs(seam.along - along) < Math.abs(best.along - along) ? seam : best);
+            const current = offsets.get(key);
+            current.x -= nearest.shift * direction.x;
+            current.y -= nearest.shift * direction.y;
         }
     }
 

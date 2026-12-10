@@ -2,8 +2,8 @@ import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
 import { defaultPanelExport } from './panel-groups.js';
 import {
-    canonicalizeSeam, computeImageOffsets, expandCellParts, oppositeSide,
-    reconcileCornerSeams, seamKey, withSideCutDepth
+    applyCornerSeamCuts, canonicalizeSeam, clearCornerSeamCuts, computeImageOffsets, expandCellParts,
+    getCellSideCutDepth, getCornerSeamSide, reconcileCornerSeams, seamKey
 } from './corner-seams.js';
 import {
     MAX_GRID_CELLS, canStoreCoordinate, cellKey, cellLabel, getGridExtent,
@@ -47,8 +47,8 @@ class GridManager {
         this.imageBounds = null;
     }
 
-    makeCell({ q, r, ...data }) {
-        const { col, row } = toOffset(q, r, this.config.orientation);
+    makeCell({ q, r, ...data }, orientation = this.config.orientation) {
+        const { col, row } = toOffset(q, r, orientation);
         return {
             enabled: true, imageId: null, cropRegion: null, ...data,
             q, r, col, row, label: cellLabel(col, row)
@@ -135,19 +135,23 @@ class GridManager {
         const cellB = this.getCell(cellA.q + offset.q, cellA.r + offset.r);
         if (!cellB?.enabled) return false;
         if (depthMm === 0) return this.removeCornerSeam(cellA, cellB);
+        if (cellA.shape?.kind === 'split' || cellB.shape?.kind === 'split') return false;
 
-        const shapeA = withSideCutDepth(cellA.shape, side, depthMm, this.config.hexSize);
-        const shapeB = withSideCutDepth(cellB.shape, oppositeSide(side), depthMm, this.config.hexSize);
-        if (HexMath.getCellVertices({ ...cellA, shape: shapeA }, this.config).length < 3 ||
-            HexMath.getCellVertices({ ...cellB, shape: shapeB }, this.config).length < 3) {
+        const seam = canonicalizeSeam(cellA, cellB, side, depthMm);
+        const key = seamKey(seam.a, seam.b);
+        const idx = this.cornerSeams.findIndex(seam => seamKey(seam.a, seam.b) === key);
+        const proposedA = { ...cellA };
+        const proposedB = { ...cellB };
+        const proposed = new Map([proposedA, proposedB].map(cell => [cellKey(cell.q, cell.r), cell]));
+        if (idx >= 0) clearCornerSeamCuts(this.cornerSeams[idx], proposed, this.config);
+        const entry = applyCornerSeamCuts(seam, proposed, this.config.hexSize);
+        if (HexMath.getCellVertices(proposedA, this.config).length < 3 ||
+            HexMath.getCellVertices(proposedB, this.config).length < 3) {
             return false;
         }
 
-        cellA.shape = shapeA;
-        cellB.shape = shapeB;
-        const entry = canonicalizeSeam(cellA, cellB, side, depthMm);
-        const key = seamKey(entry.a, entry.b);
-        const idx = this.cornerSeams.findIndex(seam => seamKey(seam.a, seam.b) === key);
+        cellA.shape = proposedA.shape;
+        cellB.shape = proposedB.shape;
         if (idx >= 0) this.cornerSeams[idx] = entry;
         else this.cornerSeams.push(entry);
 
@@ -163,16 +167,7 @@ class GridManager {
         if (idx < 0) return false;
 
         const [seam] = this.cornerSeams.splice(idx, 1);
-        const first = this.getCell(seam.a.q, seam.a.r);
-        const second = this.getCell(seam.b.q, seam.b.r);
-        if (first) {
-            const shape = withSideCutDepth(first.shape, seam.side, 0, this.config.hexSize);
-            if (HexMath.getCellVertices({ ...first, shape }, this.config).length >= 3) first.shape = shape;
-        }
-        if (second) {
-            const shape = withSideCutDepth(second.shape, oppositeSide(seam.side), 0, this.config.hexSize);
-            if (HexMath.getCellVertices({ ...second, shape }, this.config).length >= 3) second.shape = shape;
-        }
+        clearCornerSeamCuts(seam, this.cells, this.config);
 
         this.invalidateGeometry();
         this.checkBedSizeFit();
@@ -188,8 +183,14 @@ class GridManager {
     }
 
     removeCell(q, r) {
-        if (!this.cells.delete(cellKey(q, r))) return false;
-        this.cornerSeams = reconcileCornerSeams(this.cornerSeams, this);
+        const cell = this.getCell(q, r);
+        if (!cell) return false;
+        this.cells.delete(cellKey(q, r));
+        this.cornerSeams = this.cornerSeams.filter(seam => {
+            if (getCornerSeamSide(seam, cell) === null) return true;
+            clearCornerSeamCuts(seam, this.cells, this.config);
+            return false;
+        });
         this.invalidateGeometry();
         this.checkBedSizeFit();
         return true;
@@ -198,6 +199,13 @@ class GridManager {
     setCellShape(cell, shape) {
         if (!HexMath.getCellVertices({ ...cell, shape }, this.config).length) return false;
         cell.shape = shape;
+        this.cornerSeams = this.cornerSeams.filter(seam => {
+            const side = getCornerSeamSide(seam, cell);
+            if (side === null || (shape?.kind === 'cuts' &&
+                getCellSideCutDepth(cell, side, this.config.hexSize) === seam.depthMm)) return true;
+            clearCornerSeamCuts(seam, this.cells, this.config, cell);
+            return false;
+        });
         this.invalidateGeometry();
         this.checkBedSizeFit();
         return true;
@@ -251,27 +259,56 @@ class GridManager {
      * Aktualizuje konfigurację siatki
      */
     updateConfig(newConfig) {
-        const previousOrientation = this.config.orientation;
-        this.config = { ...this.config, ...newConfig };
-        if (this.config.topology !== 'explicit') {
+        const previous = this.config;
+        const config = { ...previous, ...newConfig };
+        if (config.topology !== 'explicit') {
+            this.config = config;
             this.generateGrid();
-            return;
+            return true;
         }
-        if (this.config.orientation !== previousOrientation) {
-            const remap = ({ q, r }) => {
-                const { col, row } = toOffset(q, r, previousOrientation);
-                return toAxial(col, row, this.config.orientation);
-            };
-            this.cells = new Map(this.getAllCells().map(cell => {
-                const moved = this.makeCell({ ...cell, ...remap(cell) });
-                return [cellKey(moved.q, moved.r), moved];
-            }));
+
+        const orientationChanged = config.orientation !== previous.orientation;
+        const neighborsChanged = orientationChanged || config.stagger !== previous.stagger;
+        const remap = ({ q, r }) => {
+            if (!orientationChanged) return { q, r };
+            const { col, row } = toOffset(q, r, previous.orientation);
+            return toAxial(col, row, config.orientation);
+        };
+        let { cells, cornerSeams } = this;
+        if (orientationChanged || (neighborsChanged && cornerSeams.length)) {
+            cells = new Map([...cells].map(([key, cell]) => [key, { ...cell }]));
+            for (const seam of cornerSeams) clearCornerSeamCuts(seam, cells, previous);
+            if (orientationChanged) {
+                cells = new Map([...cells.values()].map(cell => {
+                    const moved = this.makeCell({ ...cell, ...remap(cell) }, config.orientation);
+                    return [cellKey(moved.q, moved.r), moved];
+                }));
+            }
+            const getCell = (q, r) => cells.get(cellKey(q, r));
+            const remapped = cornerSeams.map(seam => ({ ...seam, a: remap(seam.a), b: remap(seam.b) }));
+            cornerSeams = [];
+            for (const seam of reconcileCornerSeams(remapped, { config, getCell })) {
+                const first = getCell(seam.a.q, seam.a.r);
+                const second = getCell(seam.b.q, seam.b.r);
+                if (first.shape?.kind === 'split' || second.shape?.kind === 'split') continue;
+                cornerSeams.push(applyCornerSeamCuts(seam, cells, config.hexSize));
+            }
+        }
+        if (neighborsChanged || config.hexSize !== previous.hexSize || config.gap !== previous.gap) {
+            for (const cell of cells.values()) {
+                if (['cuts', 'split'].includes(cell.shape?.kind) && HexMath.getCellVertices(cell, config).length < 3) return false;
+            }
+        }
+
+        this.config = config;
+        this.cells = cells;
+        this.cornerSeams = cornerSeams;
+        if (orientationChanged) {
             for (const group of this.panelExport.groups) group.cells = group.cells.map(remap);
-            this.cornerSeams = this.cornerSeams.map(seam => ({ ...seam, a: remap(seam.a), b: remap(seam.b) }));
         }
-        this.cornerSeams = reconcileCornerSeams(this.cornerSeams, this);
         this.invalidateGeometry();
         this.checkBedSizeFit();
+        return true;
     }
 
     /**

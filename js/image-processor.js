@@ -23,6 +23,7 @@ class ImageProcessor {
         // Obrazy załadowane przez użytkownika
         // Klucz: id (string), Wartość: { id, name, imgElement, width, height, src }
         this.images = new Map();
+        this.retainedSources = new WeakMap();
         
         // Aktywny obraz dla trybu "single image"
         this.activeImageId = null;
@@ -87,12 +88,36 @@ class ImageProcessor {
         });
     }
 
+    // Keep the pixels available until a pending export has copied this source.
+    retainSource(source) {
+        const retained = this.retainedSources.get(source) ?? { count: 0 };
+        retained.count++;
+        this.retainedSources.set(source, retained);
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            if (--retained.count === 0) {
+                this.retainedSources.delete(source);
+                retained.dispose?.();
+            }
+        };
+    }
+
+    disposeSource(source, dispose) {
+        const retained = this.retainedSources.get(source);
+        if (retained) retained.dispose = dispose;
+        else dispose();
+    }
+
     releaseRotatedCanvas(imgObj) {
-        if (imgObj?.rotatedCanvas) {
-            imgObj.rotatedCanvas.width = 0;
-            imgObj.rotatedCanvas.height = 0;
-            imgObj.rotatedCanvas = null;
-        }
+        const canvas = imgObj?.rotatedCanvas;
+        if (!canvas) return;
+        imgObj.rotatedCanvas = null;
+        this.disposeSource(canvas, () => {
+            canvas.width = 0;
+            canvas.height = 0;
+        });
     }
 
     /**
@@ -101,14 +126,15 @@ class ImageProcessor {
     removeImage(id) {
         const imgObj = this.images.get(id);
         if (imgObj) {
-            if (imgObj.src && imgObj.src.startsWith('blob:')) {
-                URL.revokeObjectURL(imgObj.src);
-            }
+            const { imgElement, src } = imgObj;
+            const dispose = () => {
+                if (src?.startsWith('blob:')) URL.revokeObjectURL(src);
+                if (imgElement) imgElement.src = '';
+            };
             this.releaseRotatedCanvas(imgObj);
-            if (imgObj.imgElement) {
-                imgObj.imgElement.src = '';
-                imgObj.imgElement = null;
-            }
+            if (imgElement) this.disposeSource(imgElement, dispose);
+            else dispose();
+            imgObj.imgElement = null;
             this.images.delete(id);
         }
         if (this.activeImageId === id) {

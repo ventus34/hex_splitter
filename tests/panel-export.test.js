@@ -140,3 +140,19 @@ test('default-size 2x2 panel at hexSize=100 and 300 DPI fits within canvas limit
     const extremeGeometry = getPanelGeometry(group, grid, 0);
     assert.throws(() => getPanelRaster(extremeGeometry, grid), { code: 'PANEL_EXPORT_TOO_LARGE' });
 });
+
+test('large groups produce short distinct PNG names that retain the print dimensions', () => {
+    const grid = new GridManager();
+    grid.seedGrid({ columns: 20, rows: 10, hexSize: 10, dpi: 72 });
+    const names = [0, 10].map(start => {
+        const cells = grid.getAllCells().filter(cell => cell.col >= start && cell.col < start + 10);
+        const geometry = getPanelGeometry({ cells }, grid);
+        const { width, height } = getPanelRaster(geometry, grid);
+        assert.ok(width * height < 1_000_000);
+        const name = panelFilename(geometry);
+        assert.ok(new TextEncoder().encode(name).length <= 255);
+        assert.ok(name.endsWith(`_${geometry.bbox.width.toFixed(2)}x${geometry.bbox.height.toFixed(2)}mm.png`));
+        return name;
+    });
+    assert.notEqual(names[0], names[1]);
+});

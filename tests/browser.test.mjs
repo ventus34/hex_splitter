@@ -288,6 +288,46 @@ test('grid inputs respect documented bounds', async () => {
   assert.ok(config.hexSize >= 10 && config.hexSize <= 500, `hex size out of bounds: ${config.hexSize}`);
 });
 
+test('rejecting an invalid resize preserves the autosaved split layout on reload', async () => {
+  await setNumber('#grid-cols', 2);
+  await setNumber('#grid-rows', 1);
+  await page.locator('#btn-create-grid').click();
+  await uploadImage();
+  await page.locator('#planner-canvas').focus();
+  await page.keyboard.press('Space');
+  await page.locator('#hex-shape-editor summary').click();
+  await page.locator('#hex-shape-mode').selectOption('split');
+  await page.locator('#hex-split-axis').selectOption('1');
+  await page.locator('#hex-split-pos-mm').fill('80');
+  await page.locator('#hex-split-trim-mm').fill('5');
+  await page.locator('#btn-apply-hex-shape').click();
+  await waitForAsyncPageCondition(page, async () => {
+    const { default: Store } = await import('/js/project-store.js');
+    const layout = await Store.getLayout();
+    return layout?.grid.hexSize === 100 && layout.cells.length === 2 && layout.cells[0].shape.kind === 'split';
+  });
+
+  const hexSize = page.locator('#hex-size');
+  await hexSize.fill('40');
+  assert.equal(await page.evaluate(() => window.gridManager.config.hexSize), 100);
+  await hexSize.blur();
+  assert.equal(await hexSize.inputValue(), '100');
+  assert.ok(await page.locator('#grid-geometry-warning').isVisible());
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.canEditProject?.());
+  const restored = await page.evaluate(() => ({
+    size: window.gridManager.config.hexSize,
+    cells: window.gridManager.cells.size,
+    shape: window.gridManager.getCell(0, 0).shape,
+    imageId: window.gridManager.getCell(0, 0).imageId
+  }));
+  assert.equal(restored.size, 100);
+  assert.equal(restored.cells, 2);
+  assert.deepEqual(restored.shape, { kind: 'split', axis: 1, positionMm: 80, trimMm: 5 });
+  assert.ok(restored.imageId);
+});
+
 test('planner canvas remains visible at a 390px mobile viewport', async () => {
   await context.close();
   context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 });

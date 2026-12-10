@@ -146,6 +146,48 @@ test('panel renderer preserves source crops and transparent spacing without seam
     assert.ok(result.translucentAlpha.every(alpha => Math.abs(alpha - 128) <= 3), `source alpha changed at shared edge: ${result.translucentAlpha}`);
 });
 
+test('downloaded panel PNG leaves a split gap transparent and stitches the two crops', async () => {
+    const result = await page.evaluate(async () => {
+        const { default: GridManager } = await import('/js/grid-manager.js');
+        const { default: ImageProcessor } = await import('/js/image-processor.js');
+        const { default: ExportManager } = await import('/js/export-manager.js');
+        const { getPanelGeometry } = await import('/js/panel-export.js');
+        const grid = new GridManager();
+        const processor = new ImageProcessor();
+        grid.seedGrid({ columns: 1, rows: 2, hexSize: 20, dpi: 150, gap: 2, orientation: 'flat-top' });
+        const members = grid.getAllCells();
+        grid.setCellShape(members[0], { kind: 'split', axis: 1, positionMm: Math.sqrt(3) * 10, trimMm: 4 });
+
+        const source = document.createElement('canvas');
+        source.width = source.height = 120;
+        const sourceCtx = source.getContext('2d');
+        sourceCtx.fillStyle = '#d00'; sourceCtx.fillRect(0, 0, 120, 60);
+        sourceCtx.fillStyle = '#00d'; sourceCtx.fillRect(0, 60, 120, 60);
+        processor.images.set('fixture', { id: 'fixture', width: 120, height: 120, imgElement: source });
+        for (const { q, r } of members) grid.assignImageToCell(q, r, 'fixture', { x: 0, y: 0, w: 120, h: 120 });
+        const group = { id: 'split', cells: members.map(({ q, r }) => ({ q, r })) };
+        grid.panelExport = { groups: [group], gapMm: 0 };
+
+        const exporter = new ExportManager(grid, processor);
+        const saved = await exporter.exportSingleGroup(group.id);
+        const { bbox } = getPanelGeometry(group, grid);
+        const bitmap = await createImageBitmap(window.__downloads[0].blob);
+        const png = document.createElement('canvas');
+        png.width = bitmap.width;
+        png.height = bitmap.height;
+        const ctx = png.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const px = Math.floor(-bbox.minX * png.width / bbox.width);
+        const sample = y => [...ctx.getImageData(px, Math.floor((y - bbox.minY) * png.height / bbox.height), 1, 1).data];
+        return { filename: saved.filename, above: sample(-6), gap: sample(0), below: sample(6) };
+    });
+    assert.match(result.filename, /^panel_A1_A2_.*mm\.png$/);
+    assert.equal(result.gap[3], 0);
+    assert.deepEqual(result.above, [0, 0, 221, 255]);
+    assert.deepEqual(result.below, result.above);
+});
+
 test('group editing, undo/redo, span mode and removing a member preserve correct project state', async () => {
     await setNumber('#grid-cols', 1);
     await setNumber('#grid-rows', 3);

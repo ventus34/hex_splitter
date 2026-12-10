@@ -172,11 +172,17 @@ test('validateProjectLayout validates cornerSeams and rejects invalid/non-adjace
     valid.cornerSeams = [{ a: { q: 2, r: 0 }, b: { q: 1, r: 0 }, side: 2, depthMm: 10.5 }];
     const validated = validateProjectLayout(valid);
     assert.deepEqual(validated.cornerSeams, [{ a: { q: 1, r: 0 }, b: { q: 2, r: 0 }, side: 5, depthMm: 10.5 }]);
+    const withCuts = baseLayout();
+    withCuts.cornerSeams = [
+        { a: { q: 2, r: 0 }, b: { q: 1, r: 0 }, side: 2, depthMm: 10.5, baseDepths: [3, 5] }
+    ];
+    assert.deepEqual(validateProjectLayout(withCuts).cornerSeams[0].baseDepths, [5, 3]);
 
     for (const badSeams of [
         [{ a: { q: 0, r: 0 }, b: { q: 2, r: 0 }, side: 5, depthMm: 10 }],
         [{ a: { q: 0, r: 0 }, b: { q: 1, r: 0 }, side: 2, depthMm: 10 }],
         [{ a: { q: 0, r: 0 }, b: { q: 1, r: 0 }, side: 5, depthMm: 0 }],
+        [{ a: { q: 0, r: 0 }, b: { q: 1, r: 0 }, side: 5, depthMm: 10, baseDepths: [-1, 0] }],
         [{ a: { q: 0, r: 0 }, b: { q: 1, r: 0 }, side: 5, depthMm: 10 }, { a: { q: 1, r: 0 }, b: { q: 0, r: 0 }, side: 2, depthMm: 10 }]
     ]) {
         const invalid = baseLayout();
@@ -189,6 +195,8 @@ test('presets round-trip cornerSeams', async () => {
     const grid = new GridManager();
     grid.seedGrid({ columns: 3, rows: 1, hexSize: 100, orientation: 'pointy-top', gap: 2 });
     const c1 = grid.getCell(1, 0);
+    const d1 = grid.getCell(2, 0);
+    assert.ok(grid.setCellShape(d1, { kind: 'cuts', depths: [0, 0, 5, 0, 0, 0] }));
     assert.equal(grid.setCornerSeam(c1, 5, 11.25), true);
 
     const layout = {
@@ -201,20 +209,93 @@ test('presets round-trip cornerSeams', async () => {
     const file = createPresetBlob(layout);
     const restored = await readPresetFile(file);
     assert.deepEqual(restored.cornerSeams, grid.cornerSeams);
+    const reloaded = new GridManager();
+    reloaded.seedGrid(restored.grid);
+    reloaded.restoreCells(restored.cells);
+    reloaded.cornerSeams = restored.cornerSeams;
+    const newB = reloaded.getCell(d1.q, d1.r);
+    assert.ok(reloaded.removeCornerSeam(reloaded.getCell(c1.q, c1.r), newB));
+    assert.equal(getCellSideCutDepth(newB, 2, 100), 5);
 });
 
-test('removing a cell or changing orientation reconciles cornerSeams safely', () => {
+test('changing orientation moves both cuts and removing a tile clears the surviving seam cut', () => {
     const grid = new GridManager();
-    grid.seedGrid({ columns: 3, rows: 2, hexSize: 100, orientation: 'pointy-top', gap: 2 });
-    const a = grid.getCell(1, 0);
-    assert.equal(grid.setCornerSeam(a, 5, 10), true);
-    assert.equal(grid.cornerSeams.length, 1);
+    grid.seedGrid({ columns: 2, rows: 2, hexSize: 100, orientation: 'flat-top', gap: 2 });
+    const first = grid.getCell(0, 0);
+    const { cell: second, side } = grid.getActiveNeighbors(first).find(({ cell }) => cell.label === 'B1');
+    const manual = { kind: 'cuts', depths: [0, 4, 7, 6, 0, 0] };
+    assert.ok(grid.setCellShape(second, manual));
+    assert.ok(grid.setCornerSeam(first, side, 10));
 
-    grid.updateConfig({ orientation: 'flat-top' });
-    assert.equal(grid.cornerSeams.length, 1);
-
-    const remappedA = grid.getCell(grid.cornerSeams[0].a.q, grid.cornerSeams[0].a.r);
-    assert.ok(remappedA);
-    assert.equal(grid.removeCell(remappedA.q, remappedA.r), true);
+    assert.ok(grid.updateConfig({ orientation: 'pointy-top' }));
+    const [seam] = grid.cornerSeams;
+    assert.ok(seam);
+    assert.notEqual(seam.side, side);
+    const a = grid.getCell(seam.a.q, seam.a.r);
+    const b = grid.getCell(seam.b.q, seam.b.r);
+    assert.equal(a.label, 'A1');
+    assert.equal(b.label, 'B1');
+    assert.equal(getCellSideCutDepth(a, side, 100), 0);
+    assert.equal(getCellSideCutDepth(b, oppositeSide(side), 100), 6);
+    assert.equal(getCellSideCutDepth(a, seam.side, 100), 10);
+    assert.equal(getCellSideCutDepth(b, oppositeSide(seam.side), 100), 10);
+    assert.ok(grid.setCornerSeam(b, oppositeSide(seam.side), 12));
+    assert.ok(grid.removeCell(a.q, a.r));
     assert.equal(grid.cornerSeams.length, 0);
+    assert.deepEqual(b.shape, manual);
+});
+
+test('applying a split detaches the seam and keeps unrelated neighbor cuts', () => {
+    const grid = new GridManager();
+    grid.seedGrid({ columns: 2, rows: 1, orientation: 'pointy-top' });
+    const a = grid.getCell(0, 0);
+    const b = grid.getCell(1, 0);
+    const cut = { kind: 'cuts', depths: [0, 4, 0, 0, 0, 0] };
+    const split = { kind: 'split', axis: 2, positionMm: 80, trimMm: 5 };
+    assert.ok(grid.setCellShape(b, cut));
+    assert.ok(grid.setCornerSeam(a, 5, 10));
+    assert.ok(grid.setCellShape(a, split));
+    assert.equal(grid.cornerSeams.length, 0);
+    assert.deepEqual(a.shape, split);
+    assert.deepEqual(b.shape, cut);
+    assert.equal(grid.setCornerSeam(a, 5, 10), false);
+    assert.equal(grid.setCornerSeam(b, 2, 10), false);
+    assert.deepEqual(a.shape, split);
+
+    // Older layouts could keep a seam after the user replaced a cut with a split.
+    assert.ok(grid.setCellShape(a, { kind: 'full' }));
+    assert.ok(grid.setCornerSeam(a, 5, 10));
+    a.shape = split;
+    assert.ok(grid.removeCornerSeam(a, b));
+    assert.deepEqual(a.shape, split);
+    assert.deepEqual(b.shape, cut);
+});
+
+test('seam offsets propagate on every disconnected part of the layout', () => {
+    const grid = new GridManager();
+    grid.seedGrid({ columns: 5, rows: 1, orientation: 'pointy-top', gap: 0 });
+    assert.ok(grid.removeCell(2, 0));
+    assert.ok(grid.setCornerSeam(grid.getCell(0, 0), 5, 8));
+    assert.ok(grid.setCornerSeam(grid.getCell(3, 0), 5, 12));
+    const offsets = grid.getImageOffsets();
+    assert.equal(offsets.get('1,0').x - offsets.get('0,0').x, -16);
+    assert.equal(offsets.get('4,0').x - offsets.get('3,0').x, -24);
+});
+
+test('collinear seams apply one image shift at each shared edge', () => {
+    const grid = new GridManager();
+    grid.seedGrid({ columns: 2, rows: 3, orientation: 'pointy-top', gap: 0 });
+    const top = grid.getAllCells().find(cell => cell.label === 'A1');
+    const bottom = grid.getAllCells().find(cell => cell.label === 'A3');
+    const shift = (offsets, { q, r }) => offsets.get(`${q + 1},${r}`).x - offsets.get(`${q},${r}`).x;
+    assert.ok(grid.setCornerSeam(top, 5, 10));
+    assert.ok(grid.setCornerSeam(bottom, 5, 10));
+    const equal = grid.getImageOffsets();
+    assert.equal(shift(equal, top), -20);
+    assert.equal(shift(equal, bottom), -20);
+
+    assert.ok(grid.setCornerSeam(bottom, 5, 16));
+    const unequal = grid.getImageOffsets();
+    assert.equal(shift(unequal, top), -20);
+    assert.equal(shift(unequal, bottom), -32);
 });

@@ -44,7 +44,7 @@ function setupEnv(t, { columns = 2, rows = 2 } = {}) {
                 height: 0,
                 getContext: () => ({
                     clearRect() {}, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {},
-                    closePath() {}, clip() {}, fill() {}, fillRect() {}, translate() {}, drawImage() {},
+                    closePath() {}, clip() {}, fill() {}, fillRect() {}, translate() {}, rotate() {}, drawImage() {},
                     globalCompositeOperation: 'source-over', fillStyle: '#000'
                 }),
                 toBlob: cb => cb(new Blob([`png:${canvas.width}x${canvas.height}`], { type: 'image/png' }))
@@ -67,6 +67,21 @@ function setupEnv(t, { columns = 2, rows = 2 } = {}) {
     });
 
     return { grid, processor, exporter, bitmaps, saved, alerts };
+}
+
+function assignLargeRotatedImages(env) {
+    return env.grid.getAllCells().map((cell, index) => {
+        const id = `img_${index}`;
+        // Simulate 25 MP originals whose 45-degree rotations each use nearly 50 MP.
+        const image = {
+            id, name: `${id}.png`, width: 5000, height: 5000, rotation: 45,
+            imgElement: { src: id, width: 5000, height: 5000 },
+            rotatedCanvas: { width: 7071, height: 7071 }
+        };
+        env.processor.images.set(id, image);
+        env.grid.assignImageToCell(cell.q, cell.r, id, { x: 0, y: 0, w: 5000, h: 5000 });
+        return image;
+    });
 }
 
 test('createSnapshot + runExport lazily decodes and releases multi-image walls exceeding 150 MP combined', async t => {
@@ -165,4 +180,76 @@ test('exportSingleGroup downloads only the requested PNG group and snapshots onl
     assert.deepEqual(env.bitmaps.map(b => b.width).sort((a, b) => a - b), [600, 700]);
     assert.equal(env.bitmaps.every(b => b.closed), true);
     assert.equal(env.exporter.busy, false);
+});
+
+test('downloading a single group loads its large sources on demand', async t => {
+    const env = setupEnv(t, { columns: 4, rows: 1 });
+    assignLargeRotatedImages(env);
+    env.grid.panelExport.groups = [{
+        id: 'large', cells: env.grid.getAllCells().map(({ q, r }) => ({ q, r }))
+    }];
+
+    const result = await env.exporter.exportSingleGroup('large');
+    assert.match(result.filename, /^panel_A1_B1_C1_D1_.*.png$/);
+    assert.equal(env.alerts.length, 0);
+    assert.equal(env.saved.length, 1);
+    assert.equal(env.bitmaps.length, 4);
+    assert.ok(env.bitmaps.every(bitmap => bitmap.closed));
+});
+
+test('lazy ZIP snapshots keep original pixels through live image rotation and deletion', async t => {
+    const env = setupEnv(t, { columns: 4, rows: 1 });
+    const [, rotated, removed] = assignLargeRotatedImages(env);
+    assert.ok(env.processor.rotateImage(removed.id, 0));
+    const oldCanvas = rotated.rotatedCanvas;
+    const oldImage = removed.imgElement;
+    const snapshotSizes = [];
+    const result = await env.exporter.runExport({
+        filename: 'snapshot.zip',
+        progress: 'generating_hex_images',
+        withImages: true,
+        generate: (cell, _grid, processor) => {
+            const image = processor.getImage(cell.imageId);
+            snapshotSizes.push(image.imgElement.width);
+            if (snapshotSizes.length === 1) {
+                assert.ok(env.processor.rotateImage(rotated.id, 90));
+                env.processor.removeImage(removed.id);
+                assert.equal(oldCanvas.width, 7071);
+                assert.equal(oldImage.src, removed.id);
+            }
+            return { name: `hex_${cell.label}.png`, blob: new Blob(['ok']) };
+        }
+    });
+
+    assert.equal(result.count, 4);
+    assert.deepEqual(snapshotSizes, [7071, 7071, 5000, 7071]);
+    assert.equal(oldCanvas.width, 0);
+    assert.equal(oldImage.src, '');
+    assert.equal(env.processor.getImage(rotated.id).rotation, 90);
+    assert.equal(env.processor.getImage(removed.id), undefined);
+    assert.equal(env.alerts.length, 0);
+    assert.equal(env.saved.length, 1);
+});
+
+test('cancelling a lazy export releases deleted sources that were never copied', async t => {
+    const env = setupEnv(t, { columns: 4, rows: 1 });
+    const [, removed] = assignLargeRotatedImages(env);
+    const oldCanvas = removed.rotatedCanvas;
+    const result = await env.exporter.runExport({
+        filename: 'snapshot.zip',
+        progress: 'generating_hex_images',
+        withImages: true,
+        generate: cell => {
+            env.processor.removeImage(removed.id);
+            assert.equal(oldCanvas.width, 7071);
+            assert.ok(env.exporter.cancel());
+            return { name: `hex_${cell.label}.png`, blob: new Blob(['ok']) };
+        }
+    });
+
+    assert.equal(result, undefined);
+    assert.equal(oldCanvas.width, 0);
+    assert.equal(env.bitmaps.length, 1);
+    assert.equal(env.bitmaps[0].closed, true);
+    assert.equal(env.saved.length, 0);
 });

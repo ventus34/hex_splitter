@@ -1,8 +1,10 @@
 import HexMath from './hex-math.js';
+import { expandCellParts } from './corner-seams.js';
 import { arePanelCellsConnected, resolveGroupCells } from './panel-groups.js';
 
 const MAX_CANVAS_SIDE = 16384;
 const MAX_CANVAS_PIXELS = 64 * 1024 * 1024;
+const MAX_FILENAME_BYTES = 255;
 
 function panelError(code, message) {
     const error = new Error(message);
@@ -19,27 +21,29 @@ export function getPanelGeometry(group, grid, gapMm = grid.panelExport?.gapMm ??
         !arePanelCellsConnected(members, grid.config)) {
         throw panelError('PANEL_INVALID_CELLS', 'Panel hexes must be active and connected.');
     }
-    const { hexSize, orientation, stagger = 'left', gap = 0 } = grid.config;
+    const { hexSize, orientation, stagger = 'left' } = grid.config;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    const cells = members.map(cell => {
-        const oldCenter = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
+    const cells = members.flatMap(cell => {
         const center = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gapMm, stagger);
-        const vertices = HexMath.getCellVertices(cell, grid.config).map(vertex => ({
-            x: vertex.x - oldCenter.x + center.x,
-            y: vertex.y - oldCenter.y + center.y
-        }));
-        if (vertices.length < 3) throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
-        for (const vertex of vertices) {
-            minX = Math.min(minX, vertex.x); maxX = Math.max(maxX, vertex.x);
-            minY = Math.min(minY, vertex.y); maxY = Math.max(maxY, vertex.y);
-        }
-        return { cell, center, vertices };
+        const shift = HexMath.getGapTranslation(cell, grid.config, gapMm);
+        const parts = expandCellParts(cell, grid.config);
+        if (!parts.length) throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
+        return parts.map(part => {
+            const vertices = HexMath.getCellVertices(part, grid.config)
+                .map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y }));
+            if (vertices.length < 3) throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
+            for (const { x, y } of vertices) {
+                minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+            }
+            return { cell: part, center, vertices };
+        });
     });
     const bbox = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
     if (!Number.isFinite(bbox.width) || !Number.isFinite(bbox.height) || bbox.width <= 0 || bbox.height <= 0) {
         throw panelError('PANEL_INVALID_CELLS', 'Panel geometry is empty.');
     }
-    return { cells, bbox };
+    return { cells, members, bbox };
 }
 
 /** One scale for the entire panel; actual axes cover the exact physical bbox. */
@@ -61,10 +65,13 @@ export function getPanelRaster(geometry, grid) {
 }
 
 export function panelFilename(geometry) {
-    const labels = [...geometry.cells]
-        .sort((a, b) => a.cell.col - b.cell.col || a.cell.row - b.cell.row)
-        .map(({ cell }) => cell.label);
-    return `panel_${labels.join('_')}_${geometry.bbox.width.toFixed(2)}x${geometry.bbox.height.toFixed(2)}mm.png`;
+    const labels = [...geometry.members]
+        .sort((a, b) => a.col - b.col || a.row - b.row)
+        .map(cell => cell.label);
+    const dimensions = `${geometry.bbox.width.toFixed(2)}x${geometry.bbox.height.toFixed(2)}mm.png`;
+    const filename = `panel_${labels.join('_')}_${dimensions}`;
+    if (new TextEncoder().encode(filename).length <= MAX_FILENAME_BYTES) return filename;
+    return `panel_${labels[0]}_${labels.at(-1)}_${labels.length}hex_${dimensions}`;
 }
 
 /** Extend image edges without ever allocating a copy of the entire source image.
@@ -170,19 +177,24 @@ export function renderPanelCanvas(group, grid, processor, gapMm = grid.panelExpo
                 if (!tileCtx) throw panelError('PANEL_EXPORT_FAILED', 'Canvas rendering is unavailable.');
                 tileCtx.globalCompositeOperation = 'lighter';
                 tileCtx.translate(-tileX, -tileY);
-                const crop = cell.cropRegion;
+                const source = sources[index];
+                let crop = cell.cropRegion;
+                if (!crop && cell.imageOffsetMm) {
+                    const w = source.naturalWidth || source.width;
+                    const h = source.naturalHeight || source.height;
+                    crop = { x: cell.imageOffsetMm.x * w / hexWidth, y: cell.imageOffsetMm.y * h / hexHeight, w, h };
+                }
                 if (crop) {
                     const left = pxX(center.x - hexWidth / 2);
                     const top = pxY(center.y - hexHeight / 2);
                     const right = pxX(center.x + hexWidth / 2);
                     const bottom = pxY(center.y + hexHeight / 2);
-                    drawExtendedImage(tileCtx, sources[index], crop, left, top, right - left, bottom - top,
+                    drawExtendedImage(tileCtx, source, crop, left, top, right - left, bottom - top,
                         { x: tileX, y: tileY, width: tileWidth, height: tileHeight });
                 } else {
                     // Match ImageProcessor's fallback for an uncropped clipped cell.
                     const left = Math.min(...xs), right = Math.max(...xs);
                     const top = Math.min(...ys), bottom = Math.max(...ys);
-                    const source = sources[index];
                     drawExtendedImage(tileCtx, source, { x: 0, y: 0, w: source.naturalWidth || source.width, h: source.naturalHeight || source.height },
                         left, top, right - left, bottom - top, { x: tileX, y: tileY, width: tileWidth, height: tileHeight });
                 }

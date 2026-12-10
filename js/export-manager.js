@@ -133,28 +133,36 @@ class ExportManager {
                 const pixels = width * height;
                 if (!Number.isFinite(pixels) || pixels > MAX_SOURCE_PIXELS) throw new Error(i18n.t('export_too_large'));
                 sourcePixels += pixels;
-                sources.push({ id, image, source, width, height });
+                const metadata = { ...image, imgElement: null, rotatedCanvas: null, rotation: 0, width, height };
+                sources.push({ id, metadata, source, width, height });
             }
         }
+        const imageIds = new Set(sources.map(({ id }) => id));
         let disposed = false;
         const dispose = () => {
             disposed = true;
+            for (const entry of deferredSources.values()) entry.release?.();
             deferredSources.clear();
             for (const image of images.values()) releaseSnapshotImage(image.imgElement);
             images.clear();
         };
         const lazyMode = Number.isFinite(sourcePixels) && sourcePixels > MAX_SOURCE_PIXELS;
+        for (const entry of sources) entry.release = this.imageProcessor.retainSource?.(entry.source);
         if (lazyMode) {
             for (const entry of sources) deferredSources.set(entry.id, entry);
         }
-        const copyOneSource = async ({ id, image, source, width, height }, entrySignal) => {
-            throwIfAborted(entrySignal);
-            const bitmap = await copyImageForSnapshot(source, width, height);
-            if (disposed || entrySignal?.aborted) {
-                releaseSnapshotImage(bitmap);
-                throw abortError(entrySignal?.reason);
+        const copyOneSource = async ({ id, metadata, source, width, height, release }, entrySignal) => {
+            try {
+                throwIfAborted(entrySignal);
+                const bitmap = await copyImageForSnapshot(source, width, height);
+                if (disposed || entrySignal?.aborted) {
+                    releaseSnapshotImage(bitmap);
+                    throw abortError(entrySignal?.reason);
+                }
+                images.set(id, { ...metadata, imgElement: bitmap });
+            } finally {
+                release?.();
             }
-            images.set(id, { ...image, imgElement: bitmap, rotatedCanvas: null, rotation: 0, width, height });
         };
         // Start copying every source before yielding when combined pixels fit within the budget.
         // Larger multi-image walls decode lazily per tile/group and release bitmaps immediately after.
@@ -173,6 +181,7 @@ class ExportManager {
                 if (images.has(id)) continue;
                 const entry = deferredSources.get(id);
                 if (!entry) continue;
+                deferredSources.delete(id);
                 await copyOneSource(entry, entrySignal);
             }
         };
@@ -182,7 +191,7 @@ class ExportManager {
             releaseSnapshotImage(existing.imgElement);
             images.delete(id);
         };
-        return { grid, processor, dispose, ensureEntryImages, releaseImage };
+        return { grid, processor, imageIds, dispose, ensureEntryImages, releaseImage };
     }
 
     async runExport({
@@ -258,7 +267,7 @@ class ExportManager {
                 ? selectEntries(snapshot)
                 : grid.getActiveCells().filter(cell => !withImages || cell.imageId);
             if (!entries.length) { alert(i18n.t(withImages ? 'alert_no_images' : 'alert_no_hexes')); return; }
-            if (preflight) preflight(entries, grid, { mode: sink.mode, maxBytes: outputMaxBytes });
+            if (preflight) preflight(entries, grid, { mode: sink.mode, maxBytes: outputMaxBytes, snapshot });
             throwIfAborted(signal);
             const getEntryImageIds = entryImageIds || (entry => (entry?.imageId ? [entry.imageId] : []));
             const remainingByImageId = new Map();
@@ -444,22 +453,21 @@ class ExportManager {
         }
     }
 
-    getGroupsExportError(grid = this.gridManager, processor = this.imageProcessor) {
+    getGroupsExportError(grid = this.gridManager, hasSource = id => {
+        const image = this.imageProcessor.getImage(id);
+        const source = image && this.imageProcessor.getRotatedCanvasOrImage(image);
+        if (!source) return false;
+        const width = source.naturalWidth || source.width || image.width;
+        const height = source.naturalHeight || source.height || image.height;
+        return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
+    }) {
         const panelExport = grid.panelExport;
         if (!panelExport?.groups?.length) return 'alert_no_groups';
         try { validatePanelExport(panelExport, grid.config, grid.getAllCells()); }
         catch { return 'export_panel_invalid'; }
         for (const group of panelExport.groups) {
             const cells = resolveGroupCells(group, grid);
-            const hasValidImages = cells.every(cell => {
-                const image = cell?.imageId && processor?.getImage(cell.imageId);
-                if (!image) return false;
-                const source = processor.getRotatedCanvasOrImage(image);
-                const width = source?.naturalWidth || source?.width || image.width;
-                const height = source?.naturalHeight || source?.height || image.height;
-                return Boolean(source) && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0;
-            });
-            if (!hasValidImages) return 'export_missing_image';
+            if (!cells.every(cell => cell?.imageId && hasSource(cell.imageId))) return 'export_missing_image';
             try { getPanelRaster(getPanelGeometry(group, grid, panelExport.gapMm), grid); }
             catch (error) {
                 return error.code === 'PANEL_EXPORT_TOO_LARGE' ? 'export_too_large' : 'export_panel_invalid';
@@ -470,6 +478,19 @@ class ExportManager {
 
     canExportGroups() {
         return this.getGroupsExportError() === null;
+    }
+
+    async renderPanelBlob(group, grid, processor) {
+        const geometry = getPanelGeometry(group, grid, grid.panelExport.gapMm);
+        const canvas = renderPanelCanvas(group, grid, processor, grid.panelExport.gapMm);
+        try {
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+            if (!blob || blob.size === 0) throw new Error(i18n.t('export_empty_result'));
+            return { name: panelFilename(geometry), blob };
+        } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
     }
 
     async exportGroupsZip() {
@@ -488,21 +509,11 @@ class ExportManager {
             }),
             selectEntries: snapshot => snapshot.grid.panelExport.groups,
             entryImageIds: (group, grid) => resolveGroupCells(group, grid).map(cell => cell?.imageId).filter(Boolean),
-            preflight: (_groups, grid) => {
-                const errorKey = this.getGroupsExportError(grid, this.imageProcessor);
+            preflight: (_groups, grid, { snapshot }) => {
+                const errorKey = this.getGroupsExportError(grid, id => snapshot.imageIds.has(id));
                 if (errorKey) throw new Error(i18n.t(errorKey));
             },
-            generate: async (group, grid, processor) => {
-                const geometry = getPanelGeometry(group, grid, grid.panelExport.gapMm);
-                const canvas = renderPanelCanvas(group, grid, processor, grid.panelExport.gapMm);
-                try {
-                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-                    return { name: panelFilename(geometry), blob };
-                } finally {
-                    canvas.width = 0;
-                    canvas.height = 0;
-                }
-            }
+            generate: (group, grid, processor) => this.renderPanelBlob(group, grid, processor)
         });
     }
 
@@ -522,18 +533,9 @@ class ExportManager {
             });
             const snapGroup = snapshot.grid.panelExport?.groups?.find(item => item.id === groupId);
             if (!snapGroup) throw new Error(i18n.t('export_panel_invalid'));
-            const geometry = getPanelGeometry(snapGroup, snapshot.grid, snapshot.grid.panelExport.gapMm);
-            getPanelRaster(geometry, snapshot.grid);
-            const canvas = renderPanelCanvas(snapGroup, snapshot.grid, snapshot.processor, snapshot.grid.panelExport.gapMm);
-            let blob;
-            try {
-                blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-            } finally {
-                canvas.width = 0;
-                canvas.height = 0;
-            }
-            if (!blob || blob.size === 0) throw new Error(i18n.t('export_empty_result'));
-            const name = panelFilename(geometry);
+            const imageIds = resolveGroupCells(snapGroup, snapshot.grid).map(cell => cell?.imageId).filter(Boolean);
+            await snapshot.ensureEntryImages(imageIds);
+            const { name, blob } = await this.renderPanelBlob(snapGroup, snapshot.grid, snapshot.processor);
             if (typeof globalThis.saveAs !== 'function') throw new Error('Download helper is unavailable.');
             globalThis.saveAs(blob, name);
             return { filename: name, bytes: blob.size };

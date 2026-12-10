@@ -1,6 +1,6 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
-import { getCellSideCutDepth, getSplitCellParts, oppositeSide, withSideCutDepth } from './corner-seams.js';
+import { getCellSideCutDepth, getCornerSeamSide, getSplitCellParts, oppositeSide, withSideCutDepth } from './corner-seams.js';
 import { i18n } from './i18n.js';
 
 export default class GridEditor {
@@ -278,15 +278,12 @@ export default class GridEditor {
     applyShape() {
         const shape = this.readDraft();
         if (!this.canEdit() || !this.selected || !shape || this.applyButton.disabled) return;
+        const hasSeam = this.grid.cornerSeams.some(seam => getCornerSeamSide(seam, this.selected) !== null);
         if (!this.keepPosition(() => this.grid.setCellShape(this.selected, shape))) return;
         this.loadShape();
         this.updateDraft();
         this.refreshSeamUI(true);
         this.planner.canvas.focus({ preventScroll: true });
-        const hasSeam = this.grid.cornerSeams.some(seam =>
-            (seam.a.q === this.selected.q && seam.a.r === this.selected.r) ||
-            (seam.b.q === this.selected.q && seam.b.r === this.selected.r)
-        );
         this.onChange({ topology: false, remapImages: hasSeam });
     }
 
@@ -377,6 +374,11 @@ export default class GridEditor {
             return;
         }
         const { side, neighbor, depthMm } = draft;
+        if (depthMm > 0 && (this.selected.shape?.kind === 'split' || neighbor.shape?.kind === 'split')) {
+            this.applySeamButton.disabled = true;
+            this.seamStatus.textContent = i18n.t('seam_split_incompatible');
+            return;
+        }
         const hexSize = this.grid.config.hexSize;
         const shapeA = withSideCutDepth(this.selected.shape, side, depthMm, hexSize);
         const shapeB = withSideCutDepth(neighbor.shape, oppositeSide(side), depthMm, hexSize);
