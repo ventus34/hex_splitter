@@ -69,9 +69,13 @@ export default class HistoryController {
         return JSON.stringify((snapshot.images || []).map(image => image.id).sort());
     }
 
-    record(snapshot = this.capture()) {
+    record(snapshot = this.capture(), { separate = false } = {}) {
         if (!this.ready || this.applying || !this.canEdit()) return;
         if (this.imageKey(snapshot) !== this.libraryKey) { this.reset(snapshot); return; }
+        if (separate) {
+            this.mergeKey = null;
+            this.history.endGroup();
+        }
         this.history.record(snapshot, { mergeKey: Date.now() - this.mergeAt <= 600 ? this.mergeKey : null });
         this.refresh();
     }

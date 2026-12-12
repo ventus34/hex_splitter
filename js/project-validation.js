@@ -254,6 +254,27 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
     return layout;
 }
 
+export function validateAutosavedLayout(saved) {
+    const version = saved?.layoutVersion;
+    requireCondition(version === undefined || version === 3 || version === PROJECT_SCHEMA_VERSION,
+        'Ta wersja zapisu układu nie jest obsługiwana.');
+
+    // The percent-based build stored only integer cuts and no cornerSeams field.
+    // Some intermediate millimeter builds also lacked a version marker.
+    const hasMetricGeometry = saved?.cornerSeams !== undefined ||
+        (Array.isArray(saved?.cells) && saved.cells.some(cell => {
+            const shape = cell?.shape;
+            return shape?.kind === 'half' || shape?.kind === 'split' ||
+                (Array.isArray(shape?.depths) && shape.depths.some(depth =>
+                    Number.isFinite(depth) && (!Number.isInteger(depth) || depth >= 100)));
+        }));
+    const layout = validateProjectLayout(structuredClone(saved), {
+        percentCuts: version === 3 || (version === undefined && !hasMetricGeometry)
+    });
+    layout.layoutVersion = PROJECT_SCHEMA_VERSION;
+    return layout;
+}
+
 export function validateProjectArchiveMetadata(projectData, zip, archiveSize = 0) {
     requireCondition(isRecord(projectData), 'Plik projektu nie zawiera poprawnych danych.');
     const version = projectData.schemaVersion;

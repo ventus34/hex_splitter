@@ -483,6 +483,11 @@ test('preset download omits photo data and applying it preserves the library and
   assert.equal(await page.locator('.image-item').first().getAttribute('data-id'), photoId);
   assert.equal(await page.locator('#select-main-image').inputValue(), '');
   assert.equal(await page.evaluate(() => window.gridManager.getActiveCells().some(cell => cell.imageId)), false);
+  assert.equal(await page.locator('#btn-undo').isEnabled(), true);
+  await page.locator('#hex-gap').fill('4');
+  await page.locator('#btn-undo').click();
+  await page.waitForFunction(() => !document.getElementById('app').inert && window.gridManager.config.gap === 2);
+  assert.equal(await page.evaluate(() => window.gridManager.cells.size), 13);
   await page.locator('#btn-undo').click();
   await page.waitForFunction(() => window.gridManager.cells.size === 12);
   assert.equal(await page.locator('#select-main-image').inputValue(), photoId);
@@ -500,4 +505,28 @@ test('preset download omits photo data and applying it preserves the library and
   await page.waitForFunction(() => window.canEditProject?.() && window.gridManager.cells.size === 13);
   assert.equal(await page.locator('.image-item').first().getAttribute('data-id'), photoId);
   assert.equal(await page.locator('#select-main-image').inputValue(), '');
+});
+
+test('multi-image crops survive gap, size and topology changes and follow the image on rotation of the grid', async () => {
+  const wide = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="300"><rect width="1000" height="300" fill="blue"/></svg>');
+  await uploadImage('wide.svg', wide);
+  await page.locator('label.radio-card').nth(1).click();
+  const cropBefore = await page.evaluate(() => {
+    const cell = window.gridManager.getCell(0, 0);
+    const image = window.imageProcessor.getAllImages()[0];
+    window.imageProcessor.calculateCellCoverCrop(cell, image, window.gridManager);
+    cell.cropRegion.x = 120;
+    return cell.cropRegion;
+  });
+  const crop = () => page.evaluate(() => window.gridManager.getCell(0, 0).cropRegion);
+  await page.locator('#hex-gap').fill('4');
+  await page.locator('#hex-size').fill('120');
+  await page.locator('#planner-canvas').focus();
+  await page.keyboard.press('Space');
+  await page.getByRole('button', { name: 'Add hex -A1', exact: true }).click();
+  assert.deepEqual(await crop(), cropBefore);
+  await page.locator('#hex-orientation').selectOption('pointy-top');
+  const rotatedCrop = await crop();
+  assert.ok(Math.abs(rotatedCrop.w / rotatedCrop.h - Math.sqrt(3) / 2) < 1e-10);
+  assert.ok(Math.abs(rotatedCrop.x + rotatedCrop.w / 2 - (cropBefore.x + cropBefore.w / 2)) < 1e-10);
 });

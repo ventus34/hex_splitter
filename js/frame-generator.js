@@ -74,6 +74,10 @@ const FrameGenerator = {
 
         const posMm = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
         const innerHexSizeMm = hexSize + clearanceMm;
+        const clearanceNormal = clearanceMm * Math.sqrt(3) / 2;
+        // Keep shared outer edges on the plane midway between neighboring tiles.
+        // A nonpositive wall is rejected for hollow STL variants below.
+        const sharedWall = gap / 2 - clearanceNormal;
         
         const legacyShape = HexMath.isLegacyShape(cell, config);
         const cutShape = cell.shape?.kind === 'cuts' || cell.shape?.kind === 'half';
@@ -94,8 +98,7 @@ const FrameGenerator = {
             // Offset the actual opening, including every cut edge, by the same clearance
             // the regular hex uses perpendicular to its original edges.
             const opening = HexMath.getCellVertices(cell, config);
-            const gapToOpening = clearanceMm * Math.sqrt(3) / 2;
-            innerVerticesMm = HexMath.getOffsetPolygonVertices(opening, opening.map(() => gapToOpening));
+            innerVerticesMm = HexMath.getOffsetPolygonVertices(opening, opening.map(() => clearanceNormal));
         } else {
             innerVerticesMm = unclippedInner;
         }
@@ -109,29 +112,28 @@ const FrameGenerator = {
                 const p1 = innerVerticesMm[i];
                 const p2 = innerVerticesMm[(i + 1) % n];
                 
-                // Sprawdź na której z 6 oryginalnych krawędzi leży ten segment
-                let matchedEdgeIndex = -1;
+                let wall = widthMm;
                 for (let k = 0; k < 6; k++) {
+                    if (!HexMath.isEdgeShared(cell, k, gridManager)) continue;
                     const a = unclippedInner[k];
                     const b = unclippedInner[(k + 1) % 6];
-                    if (HexMath.pointToSegmentDistance(p1, a, b) < 0.1 && HexMath.pointToSegmentDistance(p2, a, b) < 0.1) {
-                        matchedEdgeIndex = k;
-                        break;
-                    }
+                    const dx = b.x - a.x;
+                    const dy = b.y - a.y;
+                    if (dx * (p2.x - p1.x) + dy * (p2.y - p1.y) <= 0) continue;
+                    const length = Math.hypot(dx, dy);
+                    const distance = p => (dx * (p.y - a.y) - dy * (p.x - a.x)) / length;
+                    const inset = distance(p1);
+                    if (Math.abs(inset - distance(p2)) > 1e-6) continue;
+                    // A shallow cut can still leave too little room for the full wall.
+                    wall = Math.abs(inset) < 1e-6 ? sharedWall : Math.min(widthMm, sharedWall + inset);
+                    break;
                 }
-                
-                if (matchedEdgeIndex !== -1) {
-                    const isShared = HexMath.isEdgeShared(cell, matchedEdgeIndex, gridManager);
-                    offsetsMm.push(isShared ? gap / 2 : widthMm);
-                } else {
-                    // Krawędź obcięcia (linia prosta na obrzeżu)
-                    offsetsMm.push(widthMm);
-                }
+                offsetsMm.push(wall);
             }
         } else {
             for (let i = 0; i < 6; i++) {
                 const isShared = HexMath.isEdgeShared(cell, i, gridManager);
-                offsetsMm.push(isShared ? gap / 2 : widthMm);
+                offsetsMm.push(isShared ? sharedWall : widthMm);
             }
         }
         

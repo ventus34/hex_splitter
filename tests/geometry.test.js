@@ -28,6 +28,29 @@ function parseAsciiStl(stl) {
     return normals.map((normal, index) => ({ normal, points: vertices.slice(index * 3, index * 3 + 3) }));
 }
 
+test('adjacent frame envelopes meet without overlap after allowing for clearance', () => {
+    for (const orientation of ['flat-top', 'pointy-top']) {
+        for (const stagger of ['left', 'right']) {
+            const grid = makeGrid({ orientation, stagger });
+            const center = grid.getAllCells().find(cell => cell.col === 1 && cell.row === 1);
+            const from = HexMath.axialToPixel(center.q, center.r, 20, orientation, 2, stagger);
+            const frame = cell => FrameGenerator.getFrameVerticesMm(cell, grid, 2, 0.2).outerVerticesMm;
+            for (let edge = 0; edge < 6; edge++) {
+                const delta = HexMath.getNeighborOffset(edge, orientation, stagger, center.q, center.r);
+                const neighbor = grid.getCell(center.q + delta.q, center.r + delta.r);
+                const to = HexMath.axialToPixel(neighbor.q, neighbor.r, 20, orientation, 2, stagger);
+                const project = p => (p.x - from.x) * (to.x - from.x) + (p.y - from.y) * (to.y - from.y);
+                for (const cut of [0, 0.25]) {
+                    center.shape = cut
+                        ? { kind: 'cuts', depths: Array.from({ length: 6 }, (_, index) => index === edge ? cut : 0) }
+                        : { kind: 'full' };
+                    assert.ok(Math.abs(Math.max(...frame(center).map(project)) - Math.min(...frame(neighbor).map(project))) < 1e-8);
+                }
+            }
+        }
+    }
+});
+
 function pointKey(point) {
     return point.map(value => Math.round(value * 100000)).join(',');
 }

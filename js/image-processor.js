@@ -353,12 +353,12 @@ class ImageProcessor {
         });
     }
 
-    /** Rebuild per-cell cover crops when grid geometry changes in multi-image mode. */
+    /** Refit per-cell crops after an aspect ratio change, preserving their source centers. */
     recalculateMultiImageMapping(gridManager) {
         for (const cell of gridManager.getAllCells()) {
             if (!cell.enabled || !cell.imageId) continue;
             const imageObj = this.getImage(cell.imageId);
-            if (imageObj) this.calculateCellCoverCrop(cell, imageObj, gridManager);
+            if (imageObj) this.calculateCellCoverCrop(cell, imageObj, gridManager, cell.cropRegion);
         }
     }
 
@@ -444,7 +444,7 @@ class ImageProcessor {
     /**
      * Mapuje pojedynczy obraz do pojedynczego heksu (dopasowanie Cover)
      */
-    calculateCellCoverCrop(cell, imageObj, gridManager) {
+    calculateCellCoverCrop(cell, imageObj, gridManager, previousCrop = null) {
         const hexSize = gridManager.config.hexSize;
         const orientation = gridManager.config.orientation;
         
@@ -475,6 +475,12 @@ class ImageProcessor {
         // Wycentruj pomniejszony kadr
         x = x + (w - zoomedW) / 2;
         y = y + (h - zoomedH) / 2;
+        if (previousCrop) {
+            const centerX = previousCrop.x + previousCrop.w / 2;
+            const centerY = previousCrop.y + previousCrop.h / 2;
+            x = Math.max(0, Math.min(imgWidth - zoomedW, centerX - zoomedW / 2));
+            y = Math.max(0, Math.min(imgHeight - zoomedH, centerY - zoomedH / 2));
+        }
 
         cell.imageId = imageObj.id;
         cell.cropRegion = { x, y, w: zoomedW, h: zoomedH };

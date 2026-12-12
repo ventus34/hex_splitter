@@ -44,6 +44,122 @@ async function openApp(context) {
     return page;
 }
 
+async function seedAutosave(context, layout) {
+    const seed = await context.newPage();
+    await seed.goto(baseUrl + '/test-autosave');
+    await seed.evaluate(async saved => {
+        const { default: store } = await import('/js/project-store.js');
+        await store.saveLayout(saved);
+        localStorage.setItem('hexsplitter_project_layout', JSON.stringify({
+            ...saved, backupBaseSavedAt: saved.savedAt
+        }));
+    }, layout);
+    await seed.close();
+}
+
+const oldAutosave = {
+    savedAt: 123,
+    grid: { topology: 'explicit', columns: 2, rows: 1, hexSize: 100 },
+    cells: [
+        { q: 0, r: 0, shape: { kind: 'cuts', depths: [50, 0, 0, 0, 0, 0] } },
+        { q: 1, r: 0, shape: { kind: 'cuts', depths: [25, 0, 0, 0, 0, 0] } }
+    ]
+};
+
+test('opening a percentage-based autosave migrates it once and persists the new format', async () => {
+    const context = await browser.newContext();
+    try {
+        await seedAutosave(context, oldAutosave);
+        const page = await openApp(context);
+        await page.waitForFunction(() => window.canEditProject());
+        const readShapes = () => page.evaluate(() => window.gridManager.getAllCells().map(cell => cell.shape));
+        const shapes = [
+            { kind: 'half', side: 0 },
+            { kind: 'cuts', depths: [43.301, 0, 0, 0, 0, 0] }
+        ];
+        assert.deepEqual(await readShapes(), shapes);
+        await waitForAsyncPageCondition(page, async () => {
+            const { default: store } = await import('/js/project-store.js');
+            return (await store.getLayout())?.layoutVersion === 4;
+        });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await page.waitForFunction(() => window.canEditProject());
+        assert.deepEqual(await readShapes(), shapes);
+    } finally {
+        await context.close();
+    }
+});
+
+test('an unsupported autosave survives startup and releasing the editing session intact', async () => {
+    const context = await browser.newContext();
+    try {
+        const future = { ...oldAutosave, layoutVersion: 999 };
+        await seedAutosave(context, future);
+        const page = await openApp(context);
+        await page.waitForFunction(() => document.getElementById('project-session-message')
+            .textContent.includes('paused to preserve'));
+        assert.ok(await page.locator('#grid-cols').isDisabled());
+        assert.ok(await page.locator('#btn-load-project').isEnabled());
+        await page.evaluate(() => window.projectSession.release());
+        const persisted = await page.evaluate(async () => {
+            const { default: store } = await import('/js/project-store.js');
+            return {
+                indexed: await store.getLayout(),
+                backup: JSON.parse(localStorage.getItem('hexsplitter_project_layout'))
+            };
+        });
+        assert.deepEqual(persisted.indexed, future);
+        assert.deepEqual(persisted.backup, { ...future, backupBaseSavedAt: future.savedAt });
+    } finally {
+        await context.close();
+    }
+});
+
+test('a confirmed project import replaces a protected autosave in both stores', async () => {
+    const context = await browser.newContext();
+    try {
+        await seedAutosave(context, { ...oldAutosave, layoutVersion: 999, savedAt: Date.now() + 60_000 });
+        const page = await openApp(context);
+        await page.waitForFunction(() => document.getElementById('project-session-message')
+            .textContent.includes('paused to preserve'));
+        const zip = new JSZip();
+        zip.file('project.json', JSON.stringify({
+            schemaVersion: 4, images: [], layout: {
+                grid: { topology: 'explicit', columns: 1, rows: 1 },
+                cells: [{ q: 0, r: 0, shape: { kind: 'full' } }]
+            }
+        }));
+        const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+        const importFile = () => page.locator('#project-file-input').setInputFiles({
+            name: 'recovery.hexproj', mimeType: 'application/zip', buffer
+        });
+        const dismissReplacement = new Promise((resolve, reject) => {
+            page.once('dialog', dialog => dialog.dismiss().then(resolve, reject));
+        });
+        await Promise.all([dismissReplacement, importFile()]);
+        await page.waitForFunction(() => !document.getElementById('project-file-input').value);
+        assert.equal(await page.evaluate(async () => {
+            const { default: store } = await import('/js/project-store.js');
+            return (await store.getLayout()).layoutVersion;
+        }), 999);
+
+        page.once('dialog', dialog => dialog.accept());
+        await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), importFile()]);
+        await page.waitForFunction(() => window.canEditProject());
+        const restored = await page.evaluate(async () => {
+            const { default: store } = await import('/js/project-store.js');
+            return {
+                indexed: (await store.getLayout()).layoutVersion,
+                backup: JSON.parse(localStorage.getItem('hexsplitter_project_layout')).layoutVersion,
+                cells: window.gridManager.cells.size
+            };
+        });
+        assert.deepEqual(restored, { indexed: 4, backup: 4, cells: 1 });
+    } finally {
+        await context.close();
+    }
+});
+
 test('same-origin tabs fence edits, transfer ownership, and export one current read-only snapshot', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     try {

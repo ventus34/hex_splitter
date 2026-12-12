@@ -323,7 +323,7 @@ class WallPlanner {
             if (this.pendingTouch) {
                 const dx = e.clientX - this.pendingTouch.x;
                 const dy = e.clientY - this.pendingTouch.y;
-                if (Math.hypot(dx, dy) > 8) {
+                if (!this.isPanning && Math.hypot(dx, dy) > 8) {
                     this.isPanning = true;
                     this.fitView = false;
                     this.startX = this.pendingTouch.x - this.panX;

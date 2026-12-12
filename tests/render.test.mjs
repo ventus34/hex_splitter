@@ -110,6 +110,33 @@ test('preview rendering preserves zero frame clearance and clamps other values t
     assert.deepEqual(values, { width: 1, clearance: 0 });
 });
 
+test('preview settings leave frame generation and the bed check enabled', async t => {
+    const page = await openPage(t);
+    await showPreview(page);
+    await page.locator('#preview-bg-select').selectOption('light');
+    const showFrames = page.locator('label').filter({ has: page.locator('#chk-preview-frames') });
+    await showFrames.click();
+    await showFrames.click();
+    assert.equal(await page.locator('#chk-preview-frames').isChecked(), false);
+    assert.equal(await page.locator('#frame-enable').isChecked(), true);
+    assert.equal(await page.evaluate(() => window.gridManager.config.frameEnable), true);
+});
+
+test('touch drag moves the planner by the total pointer displacement once', async t => {
+    const page = await openPage(t, { hasTouch: true });
+    const canvas = await page.locator('#planner-canvas').boundingBox();
+    const x = Math.round(canvas.x + canvas.width / 2);
+    const y = Math.round(canvas.y + canvas.height / 2);
+    const before = await page.evaluate(() => window.planner.panX);
+    const session = await page.context().newCDPSession(page);
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (const delta of [10, 20, 30]) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + delta, y }] });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.equal(await page.evaluate(() => window.planner.panX), before + 30);
+});
+
 test('preview with gaps hidden draws a cut tile and its image at the same position', async t => {
     const page = await openPage(t);
     await showPreview(page);

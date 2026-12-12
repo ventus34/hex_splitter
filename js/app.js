@@ -18,16 +18,18 @@ import { createProjectArchiveEntries } from './project-archive.js';
 import { waitForArchiveTask } from './archive-output.js';
 import {
     PROJECT_LIMITS,
+    PROJECT_SCHEMA_VERSION,
     assertImageDimensions,
     normalizeProjectImageBlob,
     parseBoundedNumber,
     validateProjectArchiveMetadata,
-    validateProjectLayout
+    validateAutosavedLayout
 } from './project-validation.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     let projectSession = null;
     let projectReady = false;
+    let autosaveProtected = false;
     let projectLoadPromise = null;
     let historyRestorePromise = null;
     let historyController = null;
@@ -91,9 +93,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function canEditProject() {
-        return projectReady && Boolean(projectSession?.isOwner);
+        return projectReady && !autosaveProtected && Boolean(projectSession?.isOwner);
     }
     window.canEditProject = canEditProject;
+
+    function canImportProject() {
+        return projectReady && Boolean(projectSession?.isOwner);
+    }
 
     // Inicjalizacja modułów
     const gridManager = new GridManager();
@@ -258,6 +264,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const config = readConfigFromUI();
         const { hexSize, orientation, stagger, gap } = gridManager.config;
         return {
+            layoutVersion: PROJECT_SCHEMA_VERSION,
             grid: {
                 columns: config.columns,
                 rows: config.rows,
@@ -367,14 +374,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         return layoutData;
     }
 
-    function saveLayoutBackup(layoutData, { committed = false } = {}) {
+    function saveLayoutBackup(layoutData, { committed = false, replaced = false } = {}) {
         if (!projectSession?.canWrite) return;
         try {
             const previousRevision = persistedLayoutTimestamp;
-            if (committed) persistedLayoutTimestamp = Math.max(persistedLayoutTimestamp, layoutData.savedAt ?? 0);
-            const existing = JSON.parse(localStorage.getItem('hexsplitter_project_layout') || 'null');
+            if (replaced) persistedLayoutTimestamp = layoutData.savedAt;
+            else if (committed) persistedLayoutTimestamp = Math.max(persistedLayoutTimestamp, layoutData.savedAt ?? 0);
+            const rawBackup = localStorage.getItem('hexsplitter_project_layout');
+            let existing = null;
+            try { existing = JSON.parse(rawBackup || 'null'); } catch { /* Replace an unreadable backup. */ }
             // An earlier transaction may finish after the user has already made another edit.
-            if (committed && existing?.savedAt > layoutData.savedAt) {
+            if (committed && !replaced && existing?.savedAt > layoutData.savedAt) {
                 if (existing.backupBaseSavedAt === previousRevision) {
                     existing.backupBaseSavedAt = persistedLayoutTimestamp;
                     localStorage.setItem('hexsplitter_project_layout', JSON.stringify(existing));
@@ -410,6 +420,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async function flushProjectState() {
         if (projectLoadPromise && !projectReady) await projectLoadPromise;
+        if (autosaveProtected) return !projectImportInProgress;
         if (historyRestorePromise) await historyRestorePromise.catch(() => {});
         if (!projectSession?.canWrite || projectImportInProgress) return false;
         if (layoutSaveTimer !== null) {
@@ -450,11 +461,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
     }
 
-    function refreshImageMapping() {
+    function refreshImageMapping({ orientationChanged = false } = {}) {
         const mode = getActiveImageMode();
         if (mode === 'single') imageProcessor.recalculateSingleImageMapping(gridManager);
-        else if (mode === 'multi') imageProcessor.recalculateMultiImageMapping(gridManager);
-        else recalculateAllGroupsMapping();
+        else if (mode === 'multi' && orientationChanged) imageProcessor.recalculateMultiImageMapping(gridManager);
+        else if (mode === 'span') recalculateAllGroupsMapping();
         gridEditor.refresh();
     }
 
@@ -488,7 +499,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             gridEditor.refresh();
         }
         updateHexDimensionLabels();
-        if (['orientation', 'stagger', 'hexSize', 'gap'].some(key => previous[key] !== current[key])) refreshImageMapping();
+        if (['orientation', 'stagger', 'hexSize', 'gap'].some(key => previous[key] !== current[key])) {
+            refreshImageMapping({ orientationChanged: previous.orientation !== current.orientation });
+        }
         refreshGridViews();
         saveProjectState();
     }
@@ -573,10 +586,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateGridOptions();
         checkBedVolumeAlert();
         
-        preview.options.showFrames = chkFrameEnable.checked;
-        if (chkPreviewFrames) {
-            chkPreviewFrames.checked = chkFrameEnable.checked;
-        }
         planner.scheduleRender();
         preview.scheduleRender();
         saveProjectState();
@@ -1268,19 +1277,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         preview.options.showRuler = chkPreviewRuler ? chkPreviewRuler.checked : true;
         preview.options.background = selectPreviewBg.value;
 
-        // Synchronizuj przełącznik "Pokazuj ramki" z lewym panelem "Włącz generowanie ramek"
-        if (chkFrameEnable.checked !== chkPreviewFrames.checked) {
-            chkFrameEnable.checked = chkPreviewFrames.checked;
-            if (chkFrameEnable.checked) {
-                frameSettingsSub.classList.remove('hidden');
-            } else {
-                frameSettingsSub.classList.add('hidden');
-            }
-            updateGridOptions();
-            checkBedVolumeAlert();
-            planner.scheduleRender();
-        }
-
         preview.scheduleRender();
         saveProjectState();
     }
@@ -1337,6 +1333,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Zapis projektu do pliku .hexproj (ZIP z grafikami i wersjonowanym układem).
     async function saveProjectToFile() {
+        if (autosaveProtected) return;
         if (projectImportInProgress || projectResetInProgress) { alert(i18n.t('export_busy')); return; }
         return exporter.runExport({
             filename: 'project.hexproj', progress: 'saving_project',
@@ -1351,8 +1348,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (historyRestorePromise) await waitForArchiveTask(historyRestorePromise, signal);
                     const snapshot = await waitForArchiveTask(DBStore.getProjectSnapshot(), signal);
                     signal.throwIfAborted();
-                    const layout = JSON.parse(JSON.stringify(canEditProject()
-                        ? buildProjectLayout() : snapshot.layout || buildProjectLayout()));
+                    const layout = !canEditProject() && snapshot.layout
+                        ? validateAutosavedLayout(snapshot.layout) : structuredClone(buildProjectLayout());
                     const entries = await waitForArchiveTask(createProjectArchiveEntries(snapshot.images, layout, { signal }), signal);
                     return { entries, dispose() {} };
                 } finally {
@@ -1366,7 +1363,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Najpierw waliduje cały ZIP i dekoduje wszystkie obrazy; podmiana IDB/layoutu jest jedną transakcją.
     async function loadProjectFromFile(file) {
-        if (projectImportInProgress || projectResetInProgress || !canEditProject()) return;
+        if (projectImportInProgress || projectResetInProgress || !canImportProject()) return;
         projectImportInProgress = true;
         let importCommitted = false;
         try {
@@ -1397,15 +1394,16 @@ document.addEventListener('DOMContentLoaded', async () => {
 
             await drainProjectOperations();
             if (historyRestorePromise) await historyRestorePromise;
+            if (autosaveProtected && !confirm(i18n.t('confirm_replace_protected_autosave'))) return;
             if (layoutSaveTimer !== null) {
                 clearTimeout(layoutSaveTimer);
                 layoutSaveTimer = null;
             }
             lastLayoutTimestamp = Math.max(Date.now(), lastLayoutTimestamp + 1);
-            const committedLayout = { ...projectData.layout, savedAt: lastLayoutTimestamp };
+            const committedLayout = { ...projectData.layout, layoutVersion: PROJECT_SCHEMA_VERSION, savedAt: lastLayoutTimestamp };
             await DBStore.replaceProject(stagedImages, committedLayout);
             importCommitted = true;
-            saveLayoutBackup(committedLayout, { committed: true });
+            saveLayoutBackup(committedLayout, { committed: true, replaced: true });
             window.location.reload();
         } catch (err) {
             showProjectError('wczytywania', err);
@@ -1420,7 +1418,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     
     const projectFileInput = document.getElementById('project-file-input');
     document.getElementById('btn-load-project').addEventListener('click', () => {
-        if (!canEditProject()) return;
+        if (!canImportProject()) return;
         projectFileInput.click();
     });
     
@@ -1433,9 +1431,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const presetInput = document.getElementById('preset-file-input');
     document.getElementById('btn-save-preset').addEventListener('click', async () => {
-        if (!projectReady || projectImportInProgress || projectResetInProgress) return;
+        if (!projectReady || autosaveProtected || projectImportInProgress || projectResetInProgress) return;
         try {
-            const layout = canEditProject() ? buildProjectLayout() : await DBStore.getLayout() ?? buildProjectLayout();
+            const saved = canEditProject() ? null : await DBStore.getLayout();
+            const layout = saved ? validateAutosavedLayout(saved) : buildProjectLayout();
             window.saveAs(createPresetBlob(layout), 'layout.hexpreset');
         } catch (error) {
             console.error(error);
@@ -1453,19 +1452,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         const previouslyInert = app.inert;
         app.inert = true;
         projectImportInProgress = true;
+        let previousSnapshot;
         try {
             const layout = await readPresetFile(file);
             if (!confirm(i18n.t('confirm_load_preset')) || !canEditProject()) return;
             await drainProjectOperations();
             if (historyRestorePromise) await historyRestorePromise;
-            historyController.record(getHistorySnapshot());
+            const before = getHistorySnapshot();
+            layout.layoutVersion = PROJECT_SCHEMA_VERSION;
             layout.savedAt = Math.max(Date.now(), lastLayoutTimestamp + 1);
             await DBStore.saveLayout(layout);
             if (layoutSaveTimer !== null) { clearTimeout(layoutSaveTimer); layoutSaveTimer = null; }
             lastLayoutTimestamp = layout.savedAt;
             applyProjectLayout(layout);
             saveLayoutBackup(layout, { committed: true });
-            historyController.record(getHistorySnapshot());
+            previousSnapshot = before;
             planner.centerGrid();
             preview.centerGrid();
         } catch (error) {
@@ -1473,6 +1474,10 @@ document.addEventListener('DOMContentLoaded', async () => {
             alert(i18n.t('preset_load_error'));
         } finally {
             projectImportInProgress = false;
+            if (previousSnapshot) {
+                historyController.record(previousSnapshot, { separate: true });
+                historyController.record(getHistorySnapshot(), { separate: true });
+            }
             app.inert = previouslyInert;
             const button = document.getElementById('btn-load-preset');
             if (!button.disabled) button.focus({ preventScroll: true });
@@ -1551,6 +1556,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                         if (chkSyncFrameWidth) chkSyncFrameWidth.checked = true;
                         updateFrameWidthSync();
                         if (chkPreviewRuler) chkPreviewRuler.checked = true;
+                        chkPreviewFrames.checked = chkPreviewFrames.defaultChecked;
+                        preview.options.showFrames = chkPreviewFrames.checked;
                         document.getElementById('frame-color').value = '#1a1a1a';
                         document.getElementById('frame-color-hex').textContent = '#1A1A1A';
             
@@ -1813,6 +1820,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             let layout = null;
             const databaseLayout = await DBStore.getLayout().catch(error => {
                 console.error('Nie udało się odczytać układu z lokalnej bazy projektu.', error);
+                autosaveProtected = true;
                 return null;
             });
             let localLayout = null;
@@ -1821,9 +1829,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 localLayout = layoutStr ? JSON.parse(layoutStr) : null;
             } catch (error) {
                 console.warn('Pominięto niepoprawny układ z localStorage.', error);
-                if (projectSession?.canWrite) {
-                    try { localStorage.removeItem('hexsplitter_project_layout'); } catch {}
-                }
+                if (!databaseLayout) autosaveProtected = true;
             }
             persistedLayoutTimestamp = parseBoundedNumber(databaseLayout?.savedAt, 0, 0, Number.MAX_SAFE_INTEGER);
             if (localLayout && databaseLayout) {
@@ -1837,19 +1843,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             const candidates = [
                 { value: databaseLayout, source: 'IndexedDB' },
                 { value: localLayout, source: 'localStorage' }
-            ].filter(candidate => candidate.value);
+            ].filter(candidate => candidate.value != null);
             candidates.sort((a, b) => parseBoundedNumber(b.value.savedAt, 0, 0, Number.MAX_SAFE_INTEGER) -
                 parseBoundedNumber(a.value.savedAt, 0, 0, Number.MAX_SAFE_INTEGER));
             for (const candidate of candidates) {
                 try {
-                    layout = validateProjectLayout(candidate.value);
-                    break;
+                    const validated = validateAutosavedLayout(candidate.value);
+                    layout ??= validated;
                 } catch (error) {
-                    console.warn(`Pominięto niepoprawny układ z ${candidate.source}.`, error);
-                    if (candidate.source === 'IndexedDB') await DBStore.clearLayout().catch(() => {});
-                    if (candidate.source === 'localStorage' && projectSession?.canWrite) {
-                        try { localStorage.removeItem('hexsplitter_project_layout'); } catch {}
-                    }
+                    console.warn(`Zachowano nieobsługiwany układ z ${candidate.source}.`, error);
+                    autosaveProtected = true;
                 }
             }
             if (layout) lastLayoutTimestamp = parseBoundedNumber(layout.savedAt, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -1873,6 +1876,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             preview.resize();
             preview.centerGrid();
         } catch (err) {
+            autosaveProtected = true;
             console.error("Błąd przywracania stanu projektu:", err);
         }
     }
@@ -1891,8 +1895,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     function applyReadOnlyControls() {
         const readOnly = !canEditProject();
         document.querySelectorAll('button, input, select, textarea').forEach(element => {
-            if (isViewOnlyControl(element)) return;
-            if (readOnly) {
+            const protectedExport = autosaveProtected && ['btn-save-project', 'btn-save-preset'].includes(element.id);
+            const recoveryImport = autosaveProtected && canImportProject() &&
+                ['btn-load-project', 'project-file-input'].includes(element.id);
+            const disable = protectedExport || (readOnly && !recoveryImport && !isViewOnlyControl(element));
+            if (disable) {
                 if (!sessionDisabledState.has(element)) sessionDisabledState.set(element, element.disabled);
                 element.disabled = true;
             } else if (sessionDisabledState.has(element)) {
@@ -1931,17 +1938,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         const banner = document.getElementById('project-session-banner');
         const message = document.getElementById('project-session-message');
         const takeOverButton = document.getElementById('btn-take-over-project');
-        const ownsEditing = projectReady && status.state === 'owner' && status.isOwner;
+        const ownsEditing = canEditProject();
         if (banner) {
             banner.hidden = ownsEditing;
             banner.classList.toggle('hidden', ownsEditing);
         }
         if (message) {
             const waiting = !projectReady || ['starting', 'taking-over', 'suspending', 'suspended', 'releasing'].includes(status.state);
-            message.textContent = i18n.t(waiting ? 'project_session_loading' : 'project_read_only');
+            message.textContent = i18n.t(autosaveProtected ? 'project_autosave_protected' :
+                waiting ? 'project_session_loading' : 'project_read_only');
         }
         if (takeOverButton) {
             takeOverButton.textContent = i18n.t('take_over_project');
+            takeOverButton.hidden = autosaveProtected && status.isOwner;
             takeOverButton.disabled = !projectReady || ['starting', 'taking-over', 'unavailable', 'suspending', 'suspended', 'releasing'].includes(status.state);
         }
         panelController.refresh();
