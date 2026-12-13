@@ -327,8 +327,9 @@ class GridManager {
     /**
      * Czyści przypisania obrazów we wszystkich komórkach
      */
-    clearImageAssignments() {
+    clearImageAssignments(imageId) {
         for (const cell of this.cells.values()) {
+            if (imageId !== undefined && cell.imageId !== imageId) continue;
             cell.imageId = null;
             cell.cropRegion = null;
             cell.groupId = null;

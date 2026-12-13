@@ -167,6 +167,30 @@ test('rotation and zoom undo as separate edits and restore IndexedDB values', as
     );
 });
 
+test('zooming the wall synchronizes the library and saves the recalculated crop', async () => {
+    await uploadImage();
+    const cropWidth = () => window.gridManager.getActiveCells()[0].cropRegion?.w;
+    await page.waitForFunction(cropWidth);
+    const originalWidth = await page.evaluate(cropWidth);
+
+    await page.locator('#val-single-image-zoom').fill('200');
+    await waitForImageTransforms(0, 2);
+    assert.equal(await page.locator('.zoom-number-input').inputValue(), '200');
+    assert.equal(await page.locator('#single-image-zoom').inputValue(), '200');
+    assert.equal(await page.evaluate(cropWidth), originalWidth / 2);
+    await waitForAsyncPageCondition(page, async expectedWidth => {
+        const { default: store } = await import('/js/project-store.js');
+        const layout = await store.getLayout();
+        return layout?.grid.singleImageScale === 2 && layout.cells[0].cropRegion?.w === expectedWidth;
+    }, originalWidth / 2);
+
+    await page.locator('#btn-undo').click();
+    await waitForImageTransforms(0, 1);
+    assert.equal(await page.evaluate(cropWidth), originalWidth);
+    assert.equal(await page.locator('#val-single-image-zoom').inputValue(), '100');
+    assert.equal(await page.locator('.zoom-number-input').inputValue(), '100');
+});
+
 test('adding or removing library images resets history without resurrecting deleted assets', async () => {
     await setNumber('#grid-cols', 2);
     page.once('dialog', dialog => dialog.accept());

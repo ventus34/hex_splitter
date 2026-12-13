@@ -89,8 +89,45 @@
 
                     <div id="image-list" class="image-list">
                         <p class="empty-list-text" data-i18n="no_images_loaded">No images loaded</p>
-                        <!-- Dynamic content -->
                     </div>
+                    <template id="image-item-template">
+                        <div class="image-item">
+                            <div class="image-preview-container">
+                                <img alt="">
+                                <button type="button" class="btn-remove-image">
+                                    <svg viewBox="0 0 24 24" class="icon-inline">
+                                        <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <div class="image-details">
+                                <span class="image-name"></span>
+                                <span class="image-resolution"></span>
+                            </div>
+                            <div class="image-item-control">
+                                <div class="image-item-control-row-container">
+                                    <div class="image-item-control-header">
+                                        <span class="control-label" data-i18n="image_rotation">Rotation:</span>
+                                        <div class="input-sync-container">
+                                            <input type="number" class="control-number-input rotation-number-input" min="0" max="360">
+                                            <span class="unit-suffix">°</span>
+                                        </div>
+                                    </div>
+                                    <input type="range" class="form-range image-rotation-slider" min="0" max="360" step="1">
+                                </div>
+                                <div class="image-item-control-row-container">
+                                    <div class="image-item-control-header">
+                                        <span class="control-label" data-i18n="image_zoom">Zoom:</span>
+                                        <div class="input-sync-container">
+                                            <input type="number" class="control-number-input zoom-number-input" min="100" max="500">
+                                            <span class="unit-suffix">%</span>
+                                        </div>
+                                    </div>
+                                    <input type="range" class="form-range image-zoom-slider" min="100" max="500" step="1">
+                                </div>
+                            </div>
+                        </div>
+                    </template>
                 </section>
 
                 <section class="panel-section">

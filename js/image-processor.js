@@ -2,6 +2,32 @@ import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
 import { assertImageDimensions, PROJECT_LIMITS } from './project-validation.js';
 
+/** On success, the caller owns the returned object URL. */
+export async function loadImageBlob(blob, name) {
+    const image = new Image();
+    const src = URL.createObjectURL(blob);
+    let timeout;
+    try {
+        await new Promise((resolve, reject) => {
+            timeout = setTimeout(() => reject(new Error('Przekroczono czas wczytywania obrazu.')), 30_000);
+            image.onload = resolve;
+            image.onerror = cause => reject(new Error(`Nie można odczytać obrazu ${name}.`, { cause }));
+            image.src = src;
+        });
+        const width = image.naturalWidth || image.width;
+        const height = image.naturalHeight || image.height;
+        assertImageDimensions(width, height);
+        return { imgElement: image, src, width, height };
+    } catch (error) {
+        URL.revokeObjectURL(src);
+        throw error;
+    } finally {
+        clearTimeout(timeout);
+        image.onload = null;
+        image.onerror = null;
+    }
+}
+
 export function getTileRaster(cell, config) {
     const vertices = HexMath.getCellVertices(cell, config);
     if (!vertices.length) return null;
@@ -36,56 +62,12 @@ class ImageProcessor {
         if (!file || file.size > PROJECT_LIMITS.maxImageBytes) {
             throw new Error('Plik obrazu jest zbyt duży. Maksymalny rozmiar to 50 MiB.');
         }
-        return new Promise((resolve, reject) => {
-            const img = new Image();
-            const url = URL.createObjectURL(file);
-            let settled = false;
-            const timeout = setTimeout(() => {
-                settled = true;
-                img.onload = null;
-                img.onerror = null;
-                img.src = '';
-                URL.revokeObjectURL(url);
-                reject(new Error('Przekroczono czas wczytywania obrazu.'));
-            }, 30_000);
-            img.onload = () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timeout);
-                try {
-                    assertImageDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height);
-                } catch (error) {
-                    URL.revokeObjectURL(url);
-                    reject(error);
-                    return;
-                }
-                const id = 'img_' + Math.random().toString(36).substr(2, 9);
-                const imageObj = {
-                    id,
-                    name: file.name,
-                    imgElement: img,
-                    width: img.naturalWidth || img.width,
-                    height: img.naturalHeight || img.height,
-                    src: url
-                };
-                this.images.set(id, imageObj);
-                
-                // Jeśli to pierwszy obraz, ustaw go jako aktywny
-                if (!this.activeImageId) {
-                    this.activeImageId = id;
-                }
-                
-                resolve(imageObj);
-            };
-            img.onerror = (err) => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timeout);
-                URL.revokeObjectURL(url);
-                reject(new Error(`Nie udało się odczytać obrazu${file.name ? ` „${file.name}”` : ''}.`, { cause: err }));
-            };
-            img.src = url;
-        });
+        const source = await loadImageBlob(file, file.name || 'image');
+        const id = 'img_' + Math.random().toString(36).slice(2, 11);
+        const image = { ...source, id, name: file.name };
+        this.images.set(id, image);
+        if (!this.activeImageId) this.activeImageId = id;
+        return image;
     }
 
     // Keep the pixels available until a pending export has copied this source.
@@ -359,6 +341,22 @@ class ImageProcessor {
             if (!cell.enabled || !cell.imageId) continue;
             const imageObj = this.getImage(cell.imageId);
             if (imageObj) this.calculateCellCoverCrop(cell, imageObj, gridManager, cell.cropRegion);
+        }
+    }
+
+    recalculateSpanImageMapping(gridManager, imageId, zoom) {
+        const groups = new Map();
+        for (const cell of gridManager.getActiveCells()) {
+            if (!cell.imageId || !cell.groupId || (imageId !== undefined && cell.imageId !== imageId)) continue;
+            if (!groups.has(cell.groupId)) groups.set(cell.groupId, []);
+            groups.get(cell.groupId).push(cell);
+        }
+        for (const cells of groups.values()) {
+            const first = cells[0];
+            this.recalculateGroupImageMapping(
+                gridManager, cells, first.imageId,
+                zoom ?? (first.groupZoom || 1), first.groupShiftX || 0, first.groupShiftY || 0
+            );
         }
     }
 

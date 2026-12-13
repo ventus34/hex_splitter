@@ -1,6 +1,10 @@
+import { loadImageBlob } from './image-processor.js';
 import {
-    PROJECT_LIMITS, PROJECT_SCHEMA_VERSION, inferImageMimeType, validateProjectArchiveMetadata, validateProjectLayout
+    PROJECT_LIMITS, PROJECT_SCHEMA_VERSION, inferImageMimeType, normalizeProjectImageBlob,
+    validateProjectArchiveMetadata, validateProjectLayout
 } from './project-validation.js';
+
+const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
 
 /** Immutable source Blobs are streamed unchanged; only the manifest is encoded. */
 export async function createProjectArchiveEntries(images, layout, { signal } = {}) {
@@ -26,7 +30,7 @@ export async function createProjectArchiveEntries(images, layout, { signal } = {
         images: imagesMeta
     };
     const manifest = new Blob([JSON.stringify(projectData, null, 2)], { type: 'application/json' });
-    if (manifest.size > 5 * 1024 * 1024) throw new Error('Opis projektu jest zbyt duży.');
+    if (manifest.size > MAX_MANIFEST_BYTES) throw new Error('Opis projektu jest zbyt duży.');
     entries.unshift({ name: 'project.json', label: 'project.json', blob: manifest });
 
     // Reuse the import validator through its archive metadata interface. No ZIP
@@ -42,4 +46,36 @@ export async function createProjectArchiveEntries(images, layout, { signal } = {
     validateProjectArchiveMetadata(projectData, metadata, zipBytes);
     if (zipBytes > PROJECT_LIMITS.maxArchiveBytes) throw new Error('Plik projektu jest zbyt duży.');
     return entries;
+}
+
+export async function readProjectArchive(file) {
+    if (!file || file.size > PROJECT_LIMITS.maxArchiveBytes) throw new Error('Plik projektu jest zbyt duży.');
+    const zip = await JSZip.loadAsync(file);
+    const manifest = zip.file('project.json');
+    if (!manifest) throw new Error('Brakuje project.json.');
+    const manifestSize = manifest._data?.uncompressedSize;
+    if (!Number.isFinite(manifestSize) || manifestSize > MAX_MANIFEST_BYTES) {
+        throw new Error('Opis projektu jest zbyt duży lub nieznany.');
+    }
+
+    const project = JSON.parse(await manifest.async('text'));
+    const entries = validateProjectArchiveMetadata(project, zip, file.size);
+    const images = [];
+    for (const { meta, entry } of entries) {
+        const name = meta.name || meta.id;
+        const blob = await normalizeProjectImageBlob(await entry.async('blob'), meta.mimeType, meta.name);
+        if (blob.size === 0 || blob.size > PROJECT_LIMITS.maxImageBytes) {
+            throw new Error(`Plik obrazu ${name} ma niepoprawny rozmiar.`);
+        }
+        const { src, width, height } = await loadImageBlob(blob, name);
+        URL.revokeObjectURL(src);
+        if (width !== meta.width || height !== meta.height) {
+            throw new Error(`Wymiary obrazu ${name} nie zgadzają się z opisem projektu.`);
+        }
+        images.push({
+            id: meta.id, name: meta.name, blob, width, height,
+            rotation: meta.rotation ?? 0, zoom: meta.zoom ?? 1
+        });
+    }
+    return { images, layout: project.layout };
 }
