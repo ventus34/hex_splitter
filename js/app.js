@@ -11,6 +11,11 @@ import PanelController from './panel-controller.js';
 import { defaultPanelExport, reconcilePanelGroups } from './panel-groups.js';
 import LayoutControls, { applyLayoutFields, captureCellLayout, GEOMETRY_FIELDS } from './project-layout.js';
 import ProjectController from './project-controller.js';
+import PrintReport from './print-report.js';
+import SelectionEditor from './selection-editor.js';
+import PrintPlanningController from './print-planning-controller.js';
+import MountTemplate from './mount-template.js';
+import FrameWorkshop from './frame-workshop.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     const gridManager = new GridManager();
@@ -68,6 +73,71 @@ document.addEventListener('DOMContentLoaded', async () => {
         },
         onDownloadHex: cell => exporter.exportSingleHex(cell)
     });
+    const printReport = new PrintReport({
+        grid: gridManager, processor: imageProcessor, planner,
+        navigate: ({ key, group }) => {
+            document.querySelector('[data-tab="tab-planner"]').click();
+            const panel = gridManager.panelExport.groups.find(item => item.id === group);
+            if (panel && canChangeProject()) {
+                panelController.edit(group);
+                planner.revealCell(gridManager.getCell(panel.cells[0].q, panel.cells[0].r));
+                return;
+            }
+            const cell = panel ? gridManager.getCell(panel.cells[0].q, panel.cells[0].r) : gridManager.cells.get(key);
+            panelController.setMode('grid');
+            gridEditor.setSelection(cell, { focusCanvas: true });
+            if (cell) planner.revealCell(cell);
+        }
+    });
+    planner.canvas.addEventListener('tilefocus', () => {
+        if (printReport.qualityToggle.checked) printReport.refresh();
+    });
+    const selection = new SelectionEditor({
+        grid: gridManager, planner, library: imageLibrary, canEdit: canChangeProject,
+        setGridMode: () => { panelController.setMode('grid'); updateStatusText(); },
+        onCommit: result => {
+            if (result.remap) refreshImageMapping();
+            if (result.coordinates?.length) gridEditor.setSelection(gridManager.getCell(result.coordinates[0].q, result.coordinates[0].r));
+            else gridEditor.refresh();
+            refreshGridViews();
+            saveProjectState();
+        }
+    });
+    const printPlanning = new PrintPlanningController({
+        grid: gridManager, selection, canEdit: canChangeProject,
+        applyFit: (fit, starter) => {
+            const { grid } = layoutControls.inputs;
+            grid.hexSize.value = String(fit.hexSize);
+            grid.gap.value = String(fit.gap);
+            if (starter) {
+                grid.columns.value = String(fit.columns);
+                grid.rows.value = String(fit.rows);
+                grid.orientation.value = fit.orientation;
+                layoutControls.syncFrameWidth();
+                resetGridFromInputs();
+                syncProjectUI();
+                saveProjectState();
+            } else {
+                handleGridConfigChange({ target: grid.hexSize });
+            }
+            centerViews();
+        },
+        applyGroups: state => {
+            gridManager.panelExport = state;
+            panelController.resetSelection();
+            renderViews();
+            saveProjectState();
+        }
+    });
+    new MountTemplate(gridManager);
+    const frameWorkshop = new FrameWorkshop({
+        grid: gridManager, planner, exporter, canEdit: canChangeProject,
+        applyClearance: amount => {
+            const input = layoutControls.inputs.frame.clearance;
+            input.value = String(amount);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    });
 
     function readConfig() {
         return layoutControls.readConfig(gridManager.config, imageLibrary.mainScale);
@@ -86,6 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         gridManager.seedGrid({ ...readConfig(), ...layoutControls.readStarterSize() });
         layoutControls.geometryWarning.hidden = true;
         gridEditor.setSelection(null);
+        selection.clear();
         panelController.resetSelection();
         panelController.setMode('grid');
         updateStatusText();
@@ -106,13 +177,17 @@ document.addEventListener('DOMContentLoaded', async () => {
         panelController.refresh();
         if (removedPanels) panelController.notifyRemoved(removedPanels);
         guide.invalidate();
+        printReport.refresh();
+        selection.onChange();
+        printPlanning.onChange();
+        frameWorkshop.update();
     }
 
     function refreshImageMapping({ orientationChanged = false } = {}) {
         const mode = imageLibrary.mode;
         if (mode === 'single') imageProcessor.recalculateSingleImageMapping(gridManager);
         else if (mode === 'multi' && orientationChanged) imageProcessor.recalculateMultiImageMapping(gridManager);
-        else if (mode === 'span') imageProcessor.recalculateSpanImageMapping(gridManager);
+        else if (mode === 'span') imageProcessor.recalculateSpanImageMapping(gridManager, undefined, undefined, orientationChanged);
     }
 
     function renderViews() {
@@ -123,6 +198,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     function refreshGridViews() {
         layoutControls.syncBedWarning(gridManager);
         renderViews();
+        printReport.refresh();
     }
 
     function handleGridConfigChange(event) {
@@ -132,6 +208,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         layoutControls.syncOptionLabels();
         if (!gridManager.updateConfig(readConfig())) {
             layoutControls.rejectGeometry(previous, event.target);
+            layoutControls.geometryWarning.dataset.i18n = gridManager.hasLockedCells() ? 'edit_geometry_locked' : 'grid_geometry_invalid';
+            layoutControls.geometryWarning.textContent = i18n.t(layoutControls.geometryWarning.dataset.i18n);
             return;
         }
         layoutControls.geometryWarning.hidden = true;
@@ -143,6 +221,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (orientationChanged) {
             layoutControls.syncStaggerLabels();
             panelController.resetSelection();
+            selection.remapOrientation(previous.orientation);
             const remapped = selected && gridManager.getAllCells().find(cell => cell.label === selected.label);
             gridEditor.setSelection(remapped);
         } else {
@@ -232,6 +311,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('btn-export-hexes').addEventListener('click', () => exporter.exportHexesZip());
     document.getElementById('btn-export-frame-stl').addEventListener('click', () => exporter.exportFrameSTL());
+    document.getElementById('btn-export-frame-grouped').addEventListener('click', () => exporter.exportFrameSTL({ grouped: true }));
+    document.getElementById('btn-export-frame-3mf').addEventListener('click', () => exporter.exportFrameSTL({ threeMF: true }));
     document.getElementById('btn-print-instructions').addEventListener('click', () => guide.print());
     document.addEventListener('exportcomplete', renderViews);
 
@@ -267,11 +348,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         panelController.resetSelection();
         panelController.refresh();
         gridEditor.setSelection(null);
+        selection.clear();
         syncProjectUI();
-        planner.isDraggingImage = false;
+        planner.finishImageDrag();
         planner.draggedCell = null;
         refreshGridViews();
         guide.invalidate();
+        printPlanning.onChange();
+        frameWorkshop.update();
     }
 
     function centerViews() {
@@ -287,6 +371,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         gridManager.checkBedSizeFit();
         layoutControls.syncBedWarning(gridManager);
+        printPlanning.onChange();
         planner.resize();
         preview.resize();
         centerViews();
@@ -295,11 +380,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const sessionDisabledState = new WeakMap();
     const viewOnlyActions = new Set([
         'btn-save-project', 'btn-save-preset', 'btn-zoom-in', 'btn-zoom-out', 'btn-zoom-fit',
-        'btn-export-hexes', 'btn-export-frame-stl', 'btn-print-instructions', 'btn-cancel-export',
+        'btn-export-hexes', 'btn-export-frame-stl', 'btn-print-instructions', 'btn-cancel-export', 'chk-quality-overlay',
+        'btn-mount-template', 'btn-mount-template-print', 'mount-template-paper', 'mount-template-first',
+        'mount-template-last', 'btn-frame-workshop',
+        'frame-workshop-part', 'frame-workshop-kind', 'frame-workshop-clearance', 'btn-frame-model-top',
+        'btn-frame-model-bottom', 'btn-frame-model-in', 'btn-frame-model-out', 'btn-frame-model-reset',
+        'frame-bridge-width', 'frame-accessory-height',
     ]);
     function isViewOnlyControl(element) {
         return element.id === 'select-lang' || element.id === 'btn-take-over-project' ||
-            element.classList.contains('tab-btn') || viewOnlyActions.has(element.id) ||
+            element.hasAttribute('data-close') || element.classList.contains('tab-btn') ||
+            element.classList.contains('print-jump') || viewOnlyActions.has(element.id) ||
             element.id.startsWith('btn-export-');
     }
 

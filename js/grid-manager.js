@@ -1,6 +1,7 @@
 import HexMath from './hex-math.js';
 import FrameGenerator from './frame-generator.js';
 import { defaultPanelExport } from './panel-groups.js';
+import { bedRotation } from './print-geometry.js';
 import {
     applyCornerSeamCuts, canonicalizeSeam, clearCornerSeamCuts, computeImageOffsets, expandCellParts,
     getCellSideCutDepth, getCornerSeamSide, reconcileCornerSeams, seamKey
@@ -45,6 +46,33 @@ class GridManager {
         this.bounds = new Map();
         this.extent = null;
         this.imageBounds = null;
+    }
+
+    clone() {
+        const draft = new GridManager();
+        draft.config = structuredClone(this.config);
+        draft.cells = structuredClone(this.cells);
+        draft.panelExport = structuredClone(this.panelExport);
+        draft.cornerSeams = structuredClone(this.cornerSeams);
+        return draft;
+    }
+
+    adopt(draft) {
+        this.config = draft.config;
+        this.cells = draft.cells;
+        this.panelExport = draft.panelExport;
+        this.cornerSeams = draft.cornerSeams;
+        this.invalidateGeometry();
+        this.checkBedSizeFit();
+    }
+
+    hasLockedCells(imageId) {
+        return this.getActiveCells().some(cell => cell.locked && (imageId === undefined || cell.imageId === imageId));
+    }
+
+    shapeEditBlocked(cell) {
+        return Boolean(cell.locked) || this.cornerSeams.some(seam => getCornerSeamSide(seam, cell) !== null &&
+            [seam.a, seam.b].some(({ q, r }) => this.getCell(q, r)?.locked));
     }
 
     makeCell({ q, r, ...data }, orientation = this.config.orientation) {
@@ -122,7 +150,7 @@ class GridManager {
     }
 
     setCornerSeam(cellA, side, depthMm) {
-        if (!cellA || !Number.isInteger(side) || side < 0 || side > 5 ||
+        if (!cellA || cellA.locked || !Number.isInteger(side) || side < 0 || side > 5 ||
             !Number.isFinite(depthMm) || depthMm < 0 || depthMm >= 1000) return false;
         const offset = HexMath.getNeighborOffset(
             side,
@@ -133,7 +161,7 @@ class GridManager {
         );
         if (!offset) return false;
         const cellB = this.getCell(cellA.q + offset.q, cellA.r + offset.r);
-        if (!cellB?.enabled) return false;
+        if (!cellB?.enabled || cellB.locked) return false;
         if (depthMm === 0) return this.removeCornerSeam(cellA, cellB);
         if (cellA.shape?.kind === 'split' || cellB.shape?.kind === 'split') return false;
 
@@ -161,7 +189,7 @@ class GridManager {
     }
 
     removeCornerSeam(cellA, cellB) {
-        if (!cellA || !cellB) return false;
+        if (!cellA || !cellB || cellA.locked || cellB.locked) return false;
         const key = seamKey(cellA, cellB);
         const idx = this.cornerSeams.findIndex(seam => seamKey(seam.a, seam.b) === key);
         if (idx < 0) return false;
@@ -184,7 +212,7 @@ class GridManager {
 
     removeCell(q, r) {
         const cell = this.getCell(q, r);
-        if (!cell) return false;
+        if (!cell || this.shapeEditBlocked(cell)) return false;
         this.cells.delete(cellKey(q, r));
         this.cornerSeams = this.cornerSeams.filter(seam => {
             if (getCornerSeamSide(seam, cell) === null) return true;
@@ -197,6 +225,7 @@ class GridManager {
     }
 
     setCellShape(cell, shape) {
+        if (this.shapeEditBlocked(cell)) return false;
         if (!HexMath.getCellVertices({ ...cell, shape }, this.config).length) return false;
         cell.shape = shape;
         this.cornerSeams = this.cornerSeams.filter(seam => {
@@ -261,6 +290,8 @@ class GridManager {
     updateConfig(newConfig) {
         const previous = this.config;
         const config = { ...previous, ...newConfig };
+        if (['hexSize', 'orientation', 'stagger', 'gap'].some(field => config[field] !== previous[field]) &&
+            this.hasLockedCells()) return false;
         if (config.topology !== 'explicit') {
             this.config = config;
             this.generateGrid();
@@ -316,9 +347,10 @@ class GridManager {
      */
     assignImageToCell(q, r, imageId, cropRegion = null) {
         const cell = this.getCell(q, r);
-        if (cell && cell.enabled) {
+        if (cell && cell.enabled && !cell.locked) {
             cell.imageId = imageId;
             cell.cropRegion = cropRegion;
+            if (imageId) delete cell.skipArtwork;
             return true;
         }
         return false;
@@ -329,7 +361,7 @@ class GridManager {
      */
     clearImageAssignments(imageId) {
         for (const cell of this.cells.values()) {
-            if (imageId !== undefined && cell.imageId !== imageId) continue;
+            if (cell.locked || (imageId !== undefined && cell.imageId !== imageId)) continue;
             cell.imageId = null;
             cell.cropRegion = null;
             cell.groupId = null;
@@ -406,16 +438,7 @@ class GridManager {
                     exceeds = true;
                     break;
                 }
-                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-                for (const vertex of vertices) {
-                    minX = Math.min(minX, vertex.x);
-                    maxX = Math.max(maxX, vertex.x);
-                    minY = Math.min(minY, vertex.y);
-                    maxY = Math.max(maxY, vertex.y);
-                }
-                const width = maxX - minX;
-                const height = maxY - minY;
-                if (!((width <= bedX && height <= bedY) || (height <= bedX && width <= bedY))) {
+                if (bedRotation(HexMath.getPolygonBounds(vertices), bedX, bedY) === null) {
                     exceeds = true;
                     break;
                 }

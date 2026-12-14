@@ -1,18 +1,18 @@
-import { getTileRaster } from './image-processor.js';
+import { getTileRaster, getTileRasterError, tileCropMissesSource } from './image-processor.js';
 import FrameGenerator from './frame-generator.js';
 import { expandCellParts } from './corner-seams.js';
 import { openArchiveOutput } from './archive-output.js';
 import ZipWriter from './zip-writer.js';
 import { i18n } from './i18n.js';
-import { parseBoundedNumber, PROJECT_LIMITS } from './project-validation.js';
+import { PROJECT_LIMITS } from './project-validation.js';
 import { validatePanelExport, resolveGroupCells } from './panel-groups.js';
 import { getPanelGeometry, getPanelRaster, panelFilename, renderPanelCanvas } from './panel-export.js';
+import { frameGroupFilename, framePlan, framePrintList } from './print-geometry.js';
+import { frame3mfEntries, render3mfEntry } from './frame-3mf.js';
 
 const MAX_EXPORT_BYTES = 256 * 1024 * 1024;
-const MAX_CANVAS_PIXELS = 64 * 1024 * 1024;
 const MAX_SOURCE_PIXELS = PROJECT_LIMITS.maxTotalImagePixels;
 const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
-const numericInput = (id, fallback, min, max) => parseBoundedNumber(document.getElementById(id)?.value, fallback, min, max);
 
 function abortError(reason) {
     if (reason instanceof Error && reason.name === 'AbortError') return reason;
@@ -369,13 +369,13 @@ class ExportManager {
         }
     }
 
-    assertCanvasSize(cell, grid) {
+    assertTileExportable(cell, grid, processor) {
         const raster = getTileRaster(cell, grid.config);
-        if (!raster) throw new Error(`${cell.label}: ${i18n.t('export_empty_result')}`);
-        const { width, height } = raster;
-        if (width > 16384 || height > 16384 || width * height > MAX_CANVAS_PIXELS) {
-            throw new Error(`${cell.label}: ${i18n.t('export_too_large')}`);
-        }
+        const image = processor?.getImage(cell.imageId);
+        const source = image && processor.getRotatedCanvasOrImage(image);
+        const error = getTileRasterError(raster) ??
+            (tileCropMissesSource(cell, grid.config, raster, source) ? 'print_crop_outside_source' : null);
+        if (error) throw new Error(`${cell.label}: ${i18n.t(error)}`);
     }
 
     async renderTileBlob(cell, grid, processor) {
@@ -407,8 +407,11 @@ class ExportManager {
                 .filter(cell => cell.imageId)
                 .flatMap(cell => expandCellParts(cell, snapshot.grid.config))
                 .sort((a, b) => String(a.imageId).localeCompare(String(b.imageId)) || a.label.localeCompare(b.label)),
-            preflight: (cells, grid) => cells.forEach(cell => this.assertCanvasSize(cell, grid)),
-            generate: (cell, grid, processor) => this.renderTileBlob(cell, grid, processor)
+            preflight: (cells, grid) => cells.forEach(cell => this.assertTileExportable(cell, grid)),
+            generate: (cell, grid, processor) => {
+                this.assertTileExportable(cell, grid, processor);
+                return this.renderTileBlob(cell, grid, processor);
+            }
         });
     }
 
@@ -428,7 +431,7 @@ class ExportManager {
             if (!snapCell?.enabled || !snapCell.imageId) throw new Error(i18n.t('alert_no_images'));
             const parts = expandCellParts(snapCell, snapshot.grid.config);
             if (!parts.length) throw new Error(i18n.t('export_empty_result'));
-            parts.forEach(part => this.assertCanvasSize(part, snapshot.grid));
+            parts.forEach(part => this.assertTileExportable(part, snapshot.grid, snapshot.processor));
             if (typeof globalThis.saveAs !== 'function') throw new Error('Download helper is unavailable.');
             const outputs = [];
             let totalBytes = 0;
@@ -557,20 +560,30 @@ class ExportManager {
         }
     }
 
-    async exportFrameSTL() {
-        if (!document.getElementById('frame-enable').checked) { alert(i18n.t('alert_frames_disabled')); return; }
-        const type = document.getElementById('frame-type').value;
-        const width = numericInput('frame-width', 2, 1, 50);
-        const clearance = numericInput('frame-clearance', 0.2, 0, 5);
-        const height = numericInput('frame-height', 10, 1, 100);
-        const base = numericInput('frame-sleeve-base', 1.2, 0.4, 20);
+    async exportFrameSTL({ grouped = false, threeMF = false } = {}) {
+        const config = this.gridManager.config;
+        if (!config.frameEnable) { alert(i18n.t('alert_frames_disabled')); return; }
+        const type = config.frameType ?? 'outline';
+        const filename = threeMF ? 'hexsplitter_frames.3mf' : grouped
+            ? `hexsplitter_frames_${type}_grouped.zip` : `hexsplitter_ramki_${type}_stl.zip`;
         return this.runExport({
-            filename: `hexsplitter_ramki_${type}_stl.zip`, progress: 'generating_stl_frames',
-            selectEntries: snapshot => snapshot.grid.getActiveCells().flatMap(cell => expandCellParts(cell, snapshot.grid.config)),
-            generate: (cell, grid) => {
-                const stl = FrameGenerator.generateFrameSTL(cell, grid, type, width, clearance, height, base);
-                if (!stl) throw new Error(i18n.t('export_invalid_frame'));
-                return { name: `ramka_${cell.label}.stl`, blob: new Blob([stl], { type: 'application/sla' }) };
+            filename, progress: 'generating_stl_frames',
+            selectEntries: ({ grid }) => {
+                const plan = framePlan(grid);
+                const invalid = plan.parts.find(({ frame }) => frame.error);
+                if (invalid) throw new Error(`${invalid.part.label}: ${i18n.t(invalid.frame.error)}`);
+                if (!plan.parts.length) return [];
+                if (threeMF) return frame3mfEntries(plan);
+                if (grouped) return [
+                    ...plan.groups.map(group => ({ name: frameGroupFilename(group), frame: group.frame })),
+                    { name: 'print-list.csv', text: framePrintList(plan.groups) }
+                ];
+                return plan.parts.map(({ part, frame }) => ({ name: `ramka_${part.label}.stl`, frame }));
+            },
+            generate: (entry, _grid, _processor, { signal }) => {
+                if (threeMF) return render3mfEntry(entry, signal);
+                const text = entry.text ?? FrameGenerator.buildMesh(entry.frame).stl();
+                return { name: entry.name, blob: new Blob([text], { type: entry.frame ? 'application/sla' : 'text/csv' }) };
             }
         });
     }

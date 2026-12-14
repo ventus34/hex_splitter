@@ -1,6 +1,7 @@
 import { validatePanelExport } from './panel-groups.js';
 import { validateCornerSeams } from './corner-seams.js';
 import HexMath from './hex-math.js';
+import { FRAME_FEATURE_LIMITS } from './frame-features.js';
 import {
     MAX_GRID_CELLS, MAX_GRID_DIMENSION, canStoreCoordinate, cellKey,
     getGridExtent, isGridExtentValid, starterCoordinates, toOffset
@@ -130,6 +131,8 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
         requireCondition(!savedCells.has(key), 'Projekt zawiera powtórzoną komórkę.');
         savedCells.set(key, cell);
         requireCondition(cell.enabled === undefined || typeof cell.enabled === 'boolean', 'Niepoprawny stan komórki.');
+        requireCondition(cell.locked === undefined || typeof cell.locked === 'boolean', 'Niepoprawna blokada płytki.');
+        requireCondition(cell.skipArtwork === undefined || typeof cell.skipArtwork === 'boolean', 'Niepoprawne pominięcie grafiki.');
         if (cell.cropRegion !== undefined && cell.cropRegion !== null) {
             const crop = cell.cropRegion;
             requireCondition(isRecord(crop) && ['x', 'y', 'w', 'h'].every(k => isFiniteNumber(crop[k])),
@@ -222,7 +225,8 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
 
     const sectionLimits = {
         bed: [['sizeX', 50, 1000], ['sizeY', 50, 1000]],
-        frame: [['width', 1, 50], ['clearance', 0, 5], ['height', 1, 100], ['sleeveBase', 0.4, 20]]
+        frame: [['width', 1, 50], ['clearance', 0, 5], ['height', 1, 100], ['sleeveBase', 0.4, 20],
+            ...Object.entries(FRAME_FEATURE_LIMITS).map(([field, range]) => [field, ...range])]
     };
     for (const [section, fields] of Object.entries(sectionLimits)) {
         if (layout[section] === undefined) continue;
@@ -235,7 +239,7 @@ export function validateProjectLayout(layout, { percentCuts = false } = {}) {
         }
     }
     for (const [section, keys] of Object.entries({
-        bed: ['verify'], frame: ['enable', 'syncWidth'],
+        bed: ['verify'], frame: ['enable', 'syncWidth', 'engrave'],
         previewOptions: ['showGaps', 'showLabels', 'showFrames', 'showRuler']
     })) {
         if (layout[section] === undefined) continue;

@@ -1,3 +1,5 @@
+import { en as featureEn, pl as featurePl } from './feature-translations.js';
+
 const translations = {
     en: {
         save_preset: "Save preset",
@@ -467,6 +469,9 @@ const translations = {
     }
 };
 
+Object.assign(translations.en, featureEn);
+Object.assign(translations.pl, featurePl);
+
 class I18nManager {
     constructor() {
         this.locale = (typeof localStorage !== 'undefined') ? (localStorage.getItem('hexsplitter_locale') || 'en') : 'en';
@@ -492,7 +497,7 @@ class I18nManager {
         let str = trans[key] || this.translations['en'][key] || key;
         
         for (const [k, v] of Object.entries(params)) {
-            str = str.replace(new RegExp(`{${k}}`, 'g'), v);
+            str = str.replace(new RegExp(`{${k}}`, 'g'), () => String(v));
         }
         return str;
     }

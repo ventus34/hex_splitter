@@ -1,6 +1,8 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
+import { expandCellParts } from './corner-seams.js';
 import { assertImageDimensions, PROJECT_LIMITS } from './project-validation.js';
+import { snapAxis } from './image-snap.js';
 
 /** On success, the caller owns the returned object URL. */
 export async function loadImageBlob(blob, name) {
@@ -42,6 +44,34 @@ export function getTileRaster(cell, config) {
         width: Math.max(1, Math.round(bounds.width * scale)),
         height: Math.max(1, Math.round(bounds.height * scale))
     };
+}
+
+export function getTileRasterError(raster) {
+    if (!raster) return 'export_empty_result';
+    const { width, height } = raster;
+    return width > 16384 || height > 16384 || width * height > 64 * 1024 * 1024 ? 'export_too_large' : null;
+}
+
+const CROP_EPSILON = 1e-6;
+
+export function getTileSourceRect(cell, config, { bounds, nominal }) {
+    const crop = cell.cropRegion;
+    const center = HexMath.axialToPixel(cell.q, cell.r, config.hexSize, config.orientation, config.gap, config.stagger);
+    const scaleX = crop.w / nominal.width, scaleY = crop.h / nominal.height;
+    return {
+        x: crop.x + (bounds.minX - center.x + nominal.width / 2) * scaleX,
+        y: crop.y + (bounds.minY - center.y + nominal.height / 2) * scaleY,
+        w: bounds.width * scaleX, h: bounds.height * scaleY
+    };
+}
+
+export function tileCropMissesSource(cell, config, raster, source) {
+    const width = source?.naturalWidth || source?.width;
+    const height = source?.naturalHeight || source?.height;
+    if (!cell.cropRegion || !raster || !(width > 0 && height > 0)) return false;
+    const { x, y, w, h } = getTileSourceRect(cell, config, raster);
+    return x >= width - CROP_EPSILON || y >= height - CROP_EPSILON ||
+        x + w <= CROP_EPSILON || y + h <= CROP_EPSILON;
 }
 
 class ImageProcessor {
@@ -245,7 +275,7 @@ class ImageProcessor {
      * Mapuje pojedynczy obraz na całą siatkę heksów
      * Oblicza regiony kadrowania (cropRegion) dla każdej komórki
      */
-    recalculateSingleImageMapping(gridManager) {
+    recalculateSingleImageMapping(gridManager, drag) {
         const imageId = this.activeImageId;
         if (!imageId) {
             gridManager.clearImageAssignments();
@@ -297,8 +327,10 @@ class ImageProcessor {
         const maxShiftXMm = Math.max(0, offsetX / effectiveScale);
         const maxShiftYMm = Math.max(0, offsetY / effectiveScale);
 
-        shiftX = Math.max(-maxShiftXMm, Math.min(maxShiftXMm, shiftX));
-        shiftY = Math.max(-maxShiftYMm, Math.min(maxShiftYMm, shiftY));
+        const xAlignment = snapAxis(drag?.x ?? shiftX, -maxShiftXMm, maxShiftXMm, drag?.tolerance);
+        const yAlignment = snapAxis(drag?.y ?? shiftY, -maxShiftYMm, maxShiftYMm, drag?.tolerance);
+        shiftX = xAlignment.position;
+        shiftY = yAlignment.position;
 
         // Zapisz zclampowane wartości z powrotem do konfiguracji siatki
         gridManager.config.singleImageOffsetX = shiftX;
@@ -311,43 +343,61 @@ class ImageProcessor {
         // Pobierz wymiary fizyczne jednego heksa
         const hexDim = HexMath.getHexDimensions(hexSize, orientation);
         const imageOffsets = gridManager.getImageOffsets();
-
-        gridManager.getAllCells().forEach(cell => {
-            if (!cell.enabled) return;
-
-            // Środek heksa w układzie siatki (w mm)
-            const stagger = gridManager.config.stagger || 'left';
-            const pos = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
-            const imgOffset = imageOffsets.get(cellKey(cell.q, cell.r)) ?? { x: 0, y: 0 };
-
-            // Oblicz bounding box heksa w mm (względem minX/minY siatki)
-            const leftMm = pos.x + imgOffset.x - hexDim.width / 2 - bbox.minX;
-            const topMm = pos.y + imgOffset.y - hexDim.height / 2 - bbox.minY;
-
-            // Przelicz na piksele w pliku źródłowym (odejmując shiftX / shiftY)
-            const x = (leftMm - shiftX) * effectiveScale + offsetX;
-            const y = (topMm - shiftY) * effectiveScale + offsetY;
-            const w = hexDim.width * effectiveScale;
-            const h = hexDim.height * effectiveScale;
-
+        const topLeft = cell => {
+            const pos = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, gridManager.config.stagger);
+            const offset = imageOffsets.get(cellKey(cell.q, cell.r)) ?? { x: 0, y: 0 };
+            return { x: pos.x + offset.x - hexDim.width / 2, y: pos.y + offset.y - hexDim.height / 2 };
+        };
+        const cells = gridManager.getActiveCells();
+        const editable = cells.filter(cell => !cell.locked && !cell.skipArtwork);
+        const anchor = cells.find(cell => cell.locked && cell.imageId === imageId && cell.cropRegion);
+        const origin = { x: bbox.minX + shiftX, y: bbox.minY + shiftY };
+        const anchorOrigin = anchor && topLeft(anchor);
+        const cropAt = (cell, from, x, y, scaleX, scaleY) => {
+            const top = topLeft(cell);
+            return {
+                x: x + (top.x - from.x) * scaleX, y: y + (top.y - from.y) * scaleY,
+                w: hexDim.width * scaleX, h: hexDim.height * scaleY
+            };
+        };
+        const anchored = anchor && editable.map(cell => cropAt(cell, anchorOrigin, anchor.cropRegion.x, anchor.cropRegion.y,
+            anchor.cropRegion.w / hexDim.width, anchor.cropRegion.h / hexDim.height));
+        // Keep the shared mapping only while it covers every editable part.
+        // A locked crop cannot move, so refit the editable tiles together when the wall outgrows it.
+        const fitsSource = anchored && editable.every((cell, index) =>
+            expandCellParts({ ...cell, cropRegion: anchored[index] }, gridManager.config).every(part => {
+                const raster = getTileRaster(part, gridManager.config);
+                if (!raster) return false;
+                const { x, y, w, h } = getTileSourceRect(part, gridManager.config, raster);
+                return x >= -CROP_EPSILON && y >= -CROP_EPSILON &&
+                    x + w <= imgWidth + CROP_EPSILON && y + h <= imgHeight + CROP_EPSILON;
+            }));
+        editable.forEach((cell, index) => {
             cell.imageId = imageId;
-            cell.cropRegion = { x, y, w, h };
+            cell.cropRegion = fitsSource ? anchored[index] :
+                cropAt(cell, origin, offsetX, offsetY, effectiveScale, effectiveScale);
         });
+        return { x: xAlignment.guide, y: yAlignment.guide };
     }
 
     /** Refit per-cell crops after an aspect ratio change, preserving their source centers. */
     recalculateMultiImageMapping(gridManager) {
         for (const cell of gridManager.getAllCells()) {
-            if (!cell.enabled || !cell.imageId) continue;
+            if (!cell.enabled || cell.locked || !cell.imageId) continue;
             const imageObj = this.getImage(cell.imageId);
             if (imageObj) this.calculateCellCoverCrop(cell, imageObj, gridManager, cell.cropRegion);
         }
     }
 
-    recalculateSpanImageMapping(gridManager, imageId, zoom) {
+    recalculateSpanImageMapping(gridManager, imageId, zoom, refitUngrouped = imageId !== undefined) {
         const groups = new Map();
         for (const cell of gridManager.getActiveCells()) {
-            if (!cell.imageId || !cell.groupId || (imageId !== undefined && cell.imageId !== imageId)) continue;
+            if (!cell.imageId || (imageId !== undefined && cell.imageId !== imageId)) continue;
+            if (!cell.groupId) {
+                const image = refitUngrouped && this.getImage(cell.imageId);
+                if (image) this.calculateCellCoverCrop(cell, image, gridManager, cell.cropRegion);
+                continue;
+            }
             if (!groups.has(cell.groupId)) groups.set(cell.groupId, []);
             groups.get(cell.groupId).push(cell);
         }
@@ -364,8 +414,8 @@ class ImageProcessor {
      * Mapuje pojedynczy obraz na grupę heksów (tryb "span")
      * Oblicza regiony kadrowania dla każdej komórki w grupie.
      */
-    recalculateGroupImageMapping(gridManager, groupCells, imageId, zoomFactor = 1.0, shiftX = 0, shiftY = 0) {
-        if (!imageId || !groupCells || groupCells.length === 0) return;
+    recalculateGroupImageMapping(gridManager, groupCells, imageId, zoomFactor = 1.0, shiftX = 0, shiftY = 0, tolerance = 0) {
+        if (!imageId || !groupCells?.length || groupCells.some(cell => cell.locked)) return;
 
         const imageObj = this.getImage(imageId);
         if (!imageObj) return;
@@ -402,8 +452,9 @@ class ImageProcessor {
         const maxShiftXMm = Math.max(0, offsetX / effectiveScale);
         const maxShiftYMm = Math.max(0, offsetY / effectiveScale);
 
-        const clampedShiftX = Math.max(-maxShiftXMm, Math.min(maxShiftXMm, shiftX));
-        const clampedShiftY = Math.max(-maxShiftYMm, Math.min(maxShiftYMm, shiftY));
+        const xAlignment = snapAxis(shiftX, -maxShiftXMm, maxShiftXMm, tolerance);
+        const yAlignment = snapAxis(shiftY, -maxShiftYMm, maxShiftYMm, tolerance);
+        const clampedShiftX = xAlignment.position, clampedShiftY = yAlignment.position;
 
         const hexSize = gridManager.config.hexSize;
         const orientation = gridManager.config.orientation;
@@ -437,12 +488,14 @@ class ImageProcessor {
             cell.groupShiftY = clampedShiftY;
             cell.groupZoom = zoomFactor;
         });
+        return { x: xAlignment.guide, y: yAlignment.guide };
     }
 
     /**
      * Mapuje pojedynczy obraz do pojedynczego heksu (dopasowanie Cover)
      */
     calculateCellCoverCrop(cell, imageObj, gridManager, previousCrop = null) {
+        if (cell.locked) return;
         const hexSize = gridManager.config.hexSize;
         const orientation = gridManager.config.orientation;
         
@@ -505,8 +558,7 @@ class ImageProcessor {
         const config = gridManager.config;
         const raster = getTileRaster(cell, config);
         if (!raster) return null;
-        const { vertices, bounds, nominal, width, height } = raster;
-        const center = HexMath.axialToPixel(cell.q, cell.r, config.hexSize, config.orientation, config.gap, config.stagger);
+        const { vertices, bounds, width, height } = raster;
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
@@ -528,14 +580,8 @@ class ImageProcessor {
             x: 0, y: 0, w: source.naturalWidth || source.width, h: source.naturalHeight || source.height
         };
         // The crop is anchored to the nominal hex so cutting only masks the source.
-        const offsetX = bounds.minX - (center.x - nominal.width / 2);
-        const offsetY = bounds.minY - (center.y - nominal.height / 2);
-        const scaleX = crop.w / nominal.width;
-        const scaleY = crop.h / nominal.height;
-        ctx.drawImage(source,
-            crop.x + offsetX * scaleX, crop.y + offsetY * scaleY,
-            bounds.width * scaleX, bounds.height * scaleY,
-            0, 0, width, height);
+        const rect = getTileSourceRect({ ...cell, cropRegion: crop }, config, raster);
+        ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h, 0, 0, width, height);
 
         return canvas;
     }

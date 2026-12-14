@@ -12,6 +12,16 @@ function panelError(code, message) {
     return error;
 }
 
+export function panelPolygons(cell, config, gap) {
+    const { hexSize, orientation, stagger = 'left' } = config;
+    const center = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
+    const shift = HexMath.getGapTranslation(cell, config, gap);
+    return expandCellParts(cell, config).map(part => ({
+        cell: part, center,
+        vertices: HexMath.getCellVertices(part, config).map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y }))
+    }));
+}
+
 /** Preserve each planned polygon, including clipping, while changing center spacing. */
 export function getPanelGeometry(group, grid, gapMm = grid.panelExport?.gapMm ?? 0) {
     if (!Number.isFinite(gapMm) || gapMm < 0 || gapMm > 50) throw panelError('PANEL_INVALID_GAP', 'Invalid panel gap.');
@@ -21,47 +31,44 @@ export function getPanelGeometry(group, grid, gapMm = grid.panelExport?.gapMm ??
         !arePanelCellsConnected(members, grid.config)) {
         throw panelError('PANEL_INVALID_CELLS', 'Panel hexes must be active and connected.');
     }
-    const { hexSize, orientation, stagger = 'left' } = grid.config;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     const cells = members.flatMap(cell => {
-        const center = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gapMm, stagger);
-        const shift = HexMath.getGapTranslation(cell, grid.config, gapMm);
-        const parts = expandCellParts(cell, grid.config);
-        if (!parts.length) throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
-        return parts.map(part => {
-            const vertices = HexMath.getCellVertices(part, grid.config)
-                .map(({ x, y }) => ({ x: x + shift.x, y: y + shift.y }));
-            if (vertices.length < 3) throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
-            for (const { x, y } of vertices) {
-                minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-                minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-            }
-            return { cell: part, center, vertices };
-        });
+        const parts = panelPolygons(cell, grid.config, gapMm);
+        if (!parts.length || parts.some(part => part.vertices.length < 3)) {
+            throw panelError('PANEL_INVALID_CELLS', 'A panel hex has no visible area.');
+        }
+        return parts;
     });
-    const bbox = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+    const bbox = HexMath.getPolygonBounds(cells.flatMap(part => part.vertices));
     if (!Number.isFinite(bbox.width) || !Number.isFinite(bbox.height) || bbox.width <= 0 || bbox.height <= 0) {
         throw panelError('PANEL_INVALID_CELLS', 'Panel geometry is empty.');
     }
     return { cells, members, bbox };
 }
 
-/** One scale for the entire panel; actual axes cover the exact physical bbox. */
-export function getPanelRaster(geometry, grid) {
-    const config = grid.config;
-    const dimensions = HexMath.getHexDimensions(config.hexSize, config.orientation);
-    const scale = config.dpi === 'original'
-        ? Math.max(...geometry.cells.map(({ cell }) => cell.cropRegion
-            ? cell.cropRegion.w / dimensions.width
-            : HexMath.mmToPixels(1, 300)))
+export function panelTileScale(cell, config) {
+    return config.dpi === 'original'
+        ? (cell.cropRegion ? cell.cropRegion.w / HexMath.getHexDimensions(config.hexSize, config.orientation).width : 300 / 25.4)
         : HexMath.mmToPixels(1, Number(config.dpi));
-    const width = Math.round(geometry.bbox.width * scale);
-    const height = Math.round(geometry.bbox.height * scale);
+}
+
+export function panelRasterAtScale(bounds, scale) {
+    const width = Math.round(bounds.width * scale);
+    const height = Math.round(bounds.height * scale);
     if (!Number.isFinite(scale) || scale <= 0 || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
         width <= 0 || height <= 0 || width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE || width * height > MAX_CANVAS_PIXELS) {
-        throw panelError('PANEL_EXPORT_TOO_LARGE', 'Panel image exceeds the canvas size limit.');
+        return null;
     }
     return { width, height, scale };
+}
+
+/** One scale for the entire panel; actual axes cover the exact physical bbox. */
+export function getPanelRaster(geometry, grid) {
+    const scale = Math.max(...geometry.cells.map(({ cell }) => panelTileScale(cell, grid.config)));
+    const raster = panelRasterAtScale(geometry.bbox, scale);
+    if (!raster) {
+        throw panelError('PANEL_EXPORT_TOO_LARGE', 'Panel image exceeds the canvas size limit.');
+    }
+    return raster;
 }
 
 export function panelFilename(geometry) {

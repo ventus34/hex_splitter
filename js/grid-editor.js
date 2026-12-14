@@ -93,6 +93,7 @@ export default class GridEditor {
         this.refresh();
         if (this.planner.fitView) this.planner.centerGrid();
         this.planner.scheduleRender();
+        this.planner.canvas.dispatchEvent(new Event('tilefocus'));
         if (focusCanvas) this.planner.canvas.focus({ preventScroll: true });
     }
 
@@ -110,6 +111,7 @@ export default class GridEditor {
         if (this.downloadButton) {
             this.downloadButton.disabled = !this.selected.imageId || !this.onDownloadHex;
         }
+        this.removeButton.disabled = !this.canEdit() || this.grid.shapeEditBlocked(this.selected);
         this.title.textContent = i18n.t('selected_hex', { code: this.selected.label });
         const neighbors = this.grid.getAvailableNeighbors(this.selected);
         this.candidates = new Map(neighbors.map(cell => [cellKey(cell.q, cell.r), cell]));
@@ -175,7 +177,7 @@ export default class GridEditor {
 
     remove() {
         const cell = this.selected;
-        if (!cell || !this.canEdit()) return;
+        if (!cell || !this.canEdit() || this.grid.shapeEditBlocked(cell)) return;
         const grouped = this.grid.panelExport.groups.some(group => group.cells.some(({ q, r }) => q === cell.q && r === cell.r));
         if (!confirm(i18n.t(grouped ? 'confirm_remove_group_hex' : 'confirm_remove_hex', { code: cell.label }))) return;
         if (!this.canEdit() || !this.keepPosition(() => this.grid.removeCell(cell.q, cell.r))) return;
@@ -253,7 +255,8 @@ export default class GridEditor {
         if (this.shapeMode.value === 'split') {
             const parts = shape ? getSplitCellParts({ ...this.selected, shape }, this.grid.config) : [];
             const valid = parts.length === 2;
-            this.applyButton.disabled = !this.canEdit() || !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
+            this.applyButton.disabled = !this.canEdit() || this.grid.shapeEditBlocked(this.selected) ||
+                !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
             if (valid) {
                 const dim1 = dimensions(HexMath.getPolygonBounds(parts[0].vertices));
                 const dim2 = dimensions(HexMath.getPolygonBounds(parts[1].vertices));
@@ -268,7 +271,8 @@ export default class GridEditor {
         }
         const vertices = shape ? HexMath.getCellVertices({ ...this.selected, shape }, this.grid.config) : [];
         const valid = vertices.length >= 3;
-        this.applyButton.disabled = !this.canEdit() || !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
+        this.applyButton.disabled = !this.canEdit() || this.grid.shapeEditBlocked(this.selected) ||
+            !valid || JSON.stringify(this.selected.shape) === JSON.stringify(shape);
         this.status.textContent = valid
             ? i18n.t('shape_dimensions', dimensions(HexMath.getPolygonBounds(vertices)))
             : i18n.t('shape_invalid');
@@ -366,6 +370,11 @@ export default class GridEditor {
         const existingSeam = this.grid.getCornerSeam(this.selected, target.neighbor);
         this.removeSeamButton.classList.toggle('hidden', !existingSeam);
         this.removeSeamButton.disabled = !this.canEdit() || !existingSeam;
+        if (this.selected.locked || target.neighbor.locked) {
+            this.removeSeamButton.disabled = this.applySeamButton.disabled = true;
+            this.seamStatus.textContent = i18n.t('edit_locked');
+            return;
+        }
 
         const draft = this.readSeamDraft();
         if (!draft) {

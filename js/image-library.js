@@ -67,6 +67,11 @@ export default class ImageLibrary {
         });
         for (const radio of document.querySelectorAll('input[name="image-mode"]')) {
             radio.addEventListener('change', () => {
+                if (!this.canEdit() || this.grid.getActiveCells().some(cell => cell.locked && cell.imageId)) {
+                    for (const input of document.querySelectorAll('input[name="image-mode"]')) input.checked = input.value === this.previousMode;
+                    if (this.canEdit()) alert(i18n.t('edit_locked'));
+                    return;
+                }
                 if (this.mode === 'single') this.processor.recalculateSingleImageMapping(this.grid);
                 else this.grid.clearImageAssignments();
                 this.syncMode();
@@ -75,12 +80,10 @@ export default class ImageLibrary {
             });
         }
         this.mainSelect.addEventListener('change', () => {
-            this.processor.activeImageId = this.mainSelect.value || null;
-            this.processor.recalculateSingleImageMapping(this.grid);
-            this.syncMode();
-            this.onChange();
+            this.setActive(this.mainSelect.value || null);
         });
         bindNumberInputs(this.mainZoomInputs, value => this.changeZoom(this.processor.activeImageId, value));
+        this.previousMode = this.mode;
     }
 
     get mode() {
@@ -92,11 +95,26 @@ export default class ImageLibrary {
     }
 
     syncMode() {
+        this.previousMode = this.mode;
         const single = this.mode === 'single';
         const image = this.processor.getImage(this.processor.activeImageId);
         this.mainWrapper.classList.toggle('hidden', !single);
         this.mainZoomGroup.classList.toggle('hidden', !single || !image);
         if (single && image) setInputs(this.mainZoomInputs, zoomPercent(image));
+    }
+
+    setActive(id) {
+        if (!this.canEdit() || this.grid.getActiveCells().some(cell => cell.locked && cell.imageId && cell.imageId !== id)) {
+            this.mainSelect.value = this.processor.activeImageId ?? '';
+            if (this.canEdit()) alert(i18n.t('edit_locked'));
+            return false;
+        }
+        this.processor.activeImageId = id;
+        this.mainSelect.value = id ?? '';
+        this.processor.recalculateSingleImageMapping(this.grid);
+        this.syncMode();
+        this.onChange();
+        return true;
     }
 
     setMainScale(scale) {
@@ -213,6 +231,7 @@ export default class ImageLibrary {
 
     removeImage(id, item) {
         return this.runEdit(async () => {
+            if (this.grid.hasLockedCells(id)) { alert(i18n.t('edit_locked')); return; }
             try {
                 await ProjectStore.delete(id);
             } catch (error) {
@@ -232,6 +251,11 @@ export default class ImageLibrary {
         return this.runEdit(async () => {
             if (!this.processor.getImage(image.id)) return;
             const previous = image.rotation ?? 0;
+            if (this.grid.hasLockedCells(image.id)) {
+                setInputs(inputs, previous);
+                alert(i18n.t('edit_locked'));
+                return;
+            }
             setInputs(inputs, angle);
             try {
                 this.processor.rotateImage(image.id, angle);
@@ -252,6 +276,11 @@ export default class ImageLibrary {
         return this.runEdit(async () => {
             const image = this.processor.getImage(id);
             if (!image) return;
+            if (this.grid.hasLockedCells(id)) {
+                setInputs(inputs, zoomPercent(image));
+                alert(i18n.t('edit_locked'));
+                return;
+            }
             setInputs(inputs, percent);
             const zoom = percent / 100;
             try {

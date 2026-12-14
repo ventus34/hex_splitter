@@ -6,7 +6,8 @@ const FORMAT = 'hexsplitter-preset';
 const SETTINGS = {
     grid: ['topology', 'columns', 'rows', 'hexSize', 'orientation', 'stagger', 'gap', 'dpi', 'exportFormat', 'exportQuality'],
     bed: ['verify', 'sizeX', 'sizeY'],
-    frame: ['enable', 'type', 'width', 'clearance', 'height', 'sleeveBase', 'color', 'syncWidth'],
+    frame: ['enable', 'type', 'width', 'clearance', 'height', 'sleeveBase', 'color', 'syncWidth',
+        'magnetDiameter', 'magnetDepth', 'mountDiameter', 'wireDiameter', 'engrave'],
     previewOptions: ['showGaps', 'showLabels', 'showFrames', 'showRuler', 'background']
 };
 
@@ -18,7 +19,9 @@ function settingsOnly(layout) {
         settings[section] = Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
     }
     settings.imageMode = layout.imageMode;
-    settings.cells = layout.cells.map(({ q, r, shape }) => ({ q, r, shape }));
+    settings.cells = layout.cells.map(({ q, r, shape, locked, skipArtwork }) => ({
+        q, r, shape, ...(locked ? { locked } : {}), ...(skipArtwork ? { skipArtwork } : {})
+    }));
     settings.panelExport = layout.panelExport;
     settings.cornerSeams = layout.cornerSeams ?? [];
     return settings;

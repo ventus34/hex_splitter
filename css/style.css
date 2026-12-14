@@ -1689,3 +1689,156 @@ body {
         max-height: 16mm;
     }
 }
+
+.planner-options,
+.feature-actions,
+.inline-option,
+.quality-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.planner-options {
+    flex: none;
+    padding: 0.5rem 0.75rem;
+    border-top: 1px solid var(--border);
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    font-size: 0.78rem;
+}
+
+.quality-legend {
+    flex-basis: 100%;
+    font-variant-numeric: tabular-nums;
+}
+
+.quality-legend span::before {
+    content: '';
+    display: inline-block;
+    width: 0.65em;
+    height: 0.65em;
+    margin-right: 0.3em;
+    border-radius: 50%;
+    background: var(--quality);
+}
+
+.quality-good { --quality: #4ade80; }
+.quality-low { --quality: #facc15; }
+.quality-poor { --quality: #fb7185; }
+.quality-missing { --quality: #a0a9b5; }
+
+.feature-details {
+    margin-block: 0.65rem;
+    color: var(--text-primary);
+}
+
+.feature-details > summary {
+    cursor: pointer;
+    font-size: 0.86rem;
+    font-weight: 600;
+    padding-block: 0.45rem;
+}
+
+.feature-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-block: 0.5rem;
+}
+
+.feature-fields :is(.form-input, .form-select),
+.feature-dialog .form-select,
+#edit-paste-location .form-input,
+.auto-panel-row .form-input {
+    margin-top: 0.24rem;
+}
+
+.feature-actions {
+    margin-block: 0.45rem;
+}
+
+.feature-actions > label,
+.feature-fields > label,
+#frame-solid-options label {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.feature-status, .feature-result, .feature-list {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.feature-status:not(:empty) { margin-block: 0.55rem; }
+.feature-status ul { padding-inline-start: 1.25rem; }
+.feature-list { list-style: none; }
+.feature-list li { margin-block: 0.35rem; }
+.feature-list .print-jump { white-space: normal; text-align: start; justify-content: flex-start; width: 100%; }
+#print-panel-fit { max-height: min(10rem, 26vh); overflow: auto; }
+#print-issues { max-height: min(18.5rem, 42vh); overflow: auto; }
+.feature-result, .auto-panel-row { padding-block: 0.5rem; border-top: 1px solid var(--border); }
+.feature-result > span, .auto-panel-row > label { display: block; margin-bottom: 0.3rem; }
+.instructions-table [data-frame-model] { display: block; font-size: 0.75em; }
+
+#edit-paste-location label { flex: 1 1 90px; }
+#edit-paste-location .field-info { width: 100%; }
+.feature-details [aria-disabled="true"] { opacity: 0.55; }
+
+.feature-dialog {
+    width: min(94vw, 680px);
+    max-height: 92dvh;
+    margin: auto;
+    padding: clamp(0.75rem, 3vw, 1.5rem);
+    overflow: auto;
+    border: 1px solid var(--border-focus);
+    border-radius: var(--radius-md);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.feature-dialog::backdrop { background: #070a10ca; }
+.feature-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 0.85rem; }
+.feature-dialog-heading h2 { font-size: 1.15rem; }
+#frame-model-canvas {
+    display: block;
+    width: 100%;
+    height: clamp(180px, 42vh, 410px);
+    margin-block: 0.5rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: radial-gradient(ellipse at 50% 45%, #203744, #0d141b 76%);
+    cursor: grab;
+    touch-action: none;
+}
+#frame-model-canvas:active { cursor: grabbing; }
+#mount-template-preview { width: min(100%, 340px); margin: 0.6rem auto 0; padding: 0.5rem; background: white; color: black; }
+#mount-template-preview > svg { display: block; max-width: 100%; height: auto; }
+#mount-template-print { display: none; }
+
+[hidden] { display: none !important; }
+
+@media (pointer: coarse) {
+    .desktop-hint { display: none; }
+}
+
+@page mounting-a4 { size: A4 portrait; margin: 0; }
+@page mounting-a3 { size: A3 portrait; margin: 0; }
+
+@media print {
+    body.printing-template #app { display: none !important; }
+    body.printing-template #mount-template-print { display: block; }
+    #mount-template-print[data-paper="a4"] { page: mounting-a4; }
+    #mount-template-print[data-paper="a3"] { page: mounting-a3; }
+    .mount-template-page {
+        padding: 10mm;
+        color: #000;
+        break-inside: avoid;
+        break-after: page;
+    }
+    .mount-template-page:last-child { break-after: auto; }
+    .mount-template-page > svg { display: block; }
+}

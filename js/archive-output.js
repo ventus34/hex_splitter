@@ -76,7 +76,7 @@ class MemoryArchiveOutput extends ArchiveOutput {
         this.detachSignal();
         try {
             this.onCommitStart?.();
-            const blob = new Blob(this.chunks, { type: 'application/zip' });
+            const blob = new Blob(this.chunks, { type: this.filename.endsWith('.3mf') ? 'model/3mf' : 'application/zip' });
             globalThis.saveAs(blob, this.filename);
             this.state = 'closed';
         } finally {
@@ -153,10 +153,11 @@ export async function openArchiveOutput(filename, {
         return new MemoryArchiveOutput(filename, { signal, maxBytes: maxBufferedBytes, onCommitStart });
     }
 
-    const extension = filename.endsWith('.hexproj') ? '.hexproj' : '.zip';
+    const extension = filename.endsWith('.3mf') ? '.3mf' : filename.endsWith('.hexproj') ? '.hexproj' : '.zip';
+    const description = { '.hexproj': 'HexSplitter project', '.zip': 'ZIP archive', '.3mf': '3D Manufacturing Format' };
     const pickedHandle = globalThis.showSaveFilePicker({
         suggestedName: filename,
-        types: [{ description: extension === '.hexproj' ? 'HexSplitter project' : 'ZIP archive', accept: { 'application/zip': [extension] } }]
+        types: [{ description: description[extension], accept: { [extension === '.3mf' ? 'model/3mf' : 'application/zip']: [extension] } }]
     });
     const handle = await waitForArchiveTask(pickedHandle, signal);
     checkSignal(signal);

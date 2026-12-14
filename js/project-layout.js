@@ -11,7 +11,9 @@ const fieldIds = {
     bed: { verify: 'bed-verify', sizeX: 'bed-size-x', sizeY: 'bed-size-y' },
     frame: {
         enable: 'frame-enable', type: 'frame-type', width: 'frame-width', clearance: 'frame-clearance',
-        height: 'frame-height', sleeveBase: 'frame-sleeve-base', color: 'frame-color', syncWidth: 'chk-sync-frame-width'
+        height: 'frame-height', sleeveBase: 'frame-sleeve-base', color: 'frame-color', syncWidth: 'chk-sync-frame-width',
+        magnetDiameter: 'frame-magnet-diameter', magnetDepth: 'frame-magnet-depth', mountDiameter: 'frame-mount-diameter',
+        wireDiameter: 'frame-wire-diameter', engrave: 'frame-engrave'
     },
     previewOptions: {
         showGaps: 'chk-preview-gaps', showLabels: 'chk-preview-labels', showFrames: 'chk-preview-frames',
@@ -61,6 +63,8 @@ export function captureCellLayout(cell, keepImage = true) {
         q: cell.q,
         r: cell.r,
         shape: structuredClone(cell.shape),
+        ...(cell.locked ? { locked: true } : {}),
+        ...(cell.skipArtwork ? { skipArtwork: true } : {}),
         imageId: keepImage ? cell.imageId ?? null : null,
         cropRegion: keepImage ? structuredClone(cell.cropRegion ?? null) : null,
         groupId: keepImage ? cell.groupId ?? null : null,
@@ -96,9 +100,11 @@ export default class LayoutControls {
         grid.exportFormat.addEventListener('change', onGridConfig);
         grid.hexSize.addEventListener('change', () => { grid.hexSize.value = String(getHexSize()); });
         frame.syncWidth.addEventListener('change', onGridConfig);
-        for (const input of [bed.sizeX, bed.sizeY, frame.type, frame.width, frame.clearance, frame.height, frame.sleeveBase, frame.color]) {
+        for (const input of [bed.sizeX, bed.sizeY, frame.type, frame.width, frame.clearance, frame.height, frame.sleeveBase,
+            frame.color, frame.magnetDiameter, frame.magnetDepth, frame.mountDiameter, frame.wireDiameter]) {
             input.addEventListener('input', onPrintConfig);
         }
+        frame.engrave.addEventListener('change', onPrintConfig);
         bed.verify.addEventListener('change', onPrintConfig);
         frame.enable.addEventListener('change', onPrintConfig);
         for (const input of Object.values(previewOptions)) input.addEventListener('change', onPreview);
@@ -125,10 +131,16 @@ export default class LayoutControls {
             bedY: readNumber(bed.sizeY),
             bedVerify: bed.verify.checked,
             frameEnable: frame.enable.checked,
+            frameType: frame.type.value,
             frameWidth: readNumber(frame.width),
             frameClearance: readNumber(frame.clearance),
             frameHeight: readNumber(frame.height),
             frameSleeveBase: readNumber(frame.sleeveBase),
+            frameFeatures: {
+                magnetDiameter: readNumber(frame.magnetDiameter), magnetDepth: readNumber(frame.magnetDepth),
+                mountDiameter: readNumber(frame.mountDiameter), wireDiameter: readNumber(frame.wireDiameter),
+                engrave: frame.engrave.checked
+            },
             singleImageOffsetX: parseBoundedNumber(current.singleImageOffsetX, 0, -100_000, 100_000),
             singleImageOffsetY: parseBoundedNumber(current.singleImageOffsetY, 0, -100_000, 100_000),
             singleImageScale
@@ -159,7 +171,7 @@ export default class LayoutControls {
             frame: {
                 enable: config.frameEnable, type: frame.type.value, width: config.frameWidth,
                 clearance: config.frameClearance, height: config.frameHeight, sleeveBase: config.frameSleeveBase,
-                color: frame.color.value, syncWidth: frame.syncWidth.checked
+                color: frame.color.value, syncWidth: frame.syncWidth.checked, ...config.frameFeatures
             },
             previewOptions: this.readPreviewOptions(),
             imageMode,
@@ -191,6 +203,8 @@ export default class LayoutControls {
         this.root.querySelector('.id-bed-settings-container').classList.toggle('hidden', !bed.verify.checked);
         this.root.querySelector('.frame-settings-sub').classList.toggle('hidden', !frame.enable.checked);
         this.root.getElementById('frame-sleeve-base-container').classList.toggle('hidden', !frame.enable.checked || frame.type.value !== 'sleeve');
+        this.root.getElementById('frame-solid-options').hidden = frame.type.value === 'outline';
+        this.root.getElementById('frame-solid-note').hidden = frame.type.value !== 'outline';
         this.root.getElementById('frame-color-hex').textContent = frame.color.value.toUpperCase();
         this.root.getElementById('jpg-quality-group').classList.toggle('hidden', grid.exportFormat.value !== 'jpg');
         this.root.getElementById('val-export-quality').textContent = `${grid.exportQuality.value}%`;

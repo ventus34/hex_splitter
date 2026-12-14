@@ -30,6 +30,12 @@ half-hex shapes, DPI rounding, native crop density, project compatibility, and i
 Browser checks inspect actual PNG pixels for source crops, rotation, alpha, transparent gaps, and shared-edge
 coverage, and exercise grouping, undo/redo, project round trips, keyboard and mobile touch selection.
 
+The print workflow tests cover effective image density, frame deduplication, wall fitting, panel suggestions at
+the 625-tile limit, and mesh closure and winding for accessories. Browser tests use the real controls for bulk
+edits, locking, mouse and touch selection, project reload, grouped STL cancellation, and 3MF and accessory
+downloads. The template checks generate PDF pages in Chrome and verify their A4/A3 dimensions and the
+100 mm ruler in the print layout.
+
 Browser tests run against a temporary localhost server in isolated contexts. `tests/helpers/poll.js` contains
 `waitForAsyncPageCondition` for predicates that read IndexedDB: Playwright 1.62.1's `page.waitForFunction` treats an
 async predicate's returned Promise as truthy rather than waiting for its resolution, so that API does not reliably

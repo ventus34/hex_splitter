@@ -223,6 +223,25 @@
                     <span id="planner-keyboard-help" class="visually-hidden" data-i18n="grid_keyboard_help">Use the arrow keys to select a hex. Tab to its controls or press Delete to open removal confirmation.</span>
                     <span id="planner-live-status" class="visually-hidden" aria-live="polite"></span>
                 </div>
+                <div class="planner-options">
+                    <button id="btn-multiselect" class="btn btn-secondary btn-sm" type="button" aria-pressed="false" data-i18n="edit_multi">Select multiple</button>
+                    <output id="planner-selection-count" aria-live="polite"></output>
+                    <button id="btn-selection-actions" class="btn btn-secondary btn-sm" type="button" aria-controls="selection-tools"
+                        data-i18n="edit_selection_actions" hidden>Actions</button>
+                    <label class="inline-option"><input id="chk-image-snap" type="checkbox" checked>
+                        <span data-i18n="edit_snap">Crop guides</span><span class="desktop-hint" data-i18n="edit_snap_alt">(Alt to pause)</span>
+                    </label>
+                    <label class="inline-option"><input id="chk-quality-overlay" type="checkbox">
+                        <span data-i18n="quality_overlay">Image quality</span>
+                    </label>
+                    <div class="quality-legend" id="quality-legend" hidden>
+                        <span class="quality-good" data-i18n="quality_good">Meets target</span>
+                        <span class="quality-low" data-i18n="quality_low">Upscaled up to 2×</span>
+                        <span class="quality-poor" data-i18n="quality_poor">Upscaled over 2×</span>
+                        <span class="quality-missing" data-i18n="quality_missing">No image</span>
+                        <output id="quality-selection"></output>
+                    </div>
+                </div>
                 <section id="hex-editor" class="hex-editor hidden" aria-labelledby="hex-editor-title">
                     <button id="btn-first-hex" class="btn btn-primary btn-sm hidden" type="button" data-i18n="add_first_hex">Add first hex</button>
                     <div id="hex-editor-fields" class="hidden">
@@ -354,6 +373,7 @@
                         <svg viewBox="0 0 24 24" class="icon-inline"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
                         <span data-i18n="print_instructions">Print instructions (PDF)</span>
                     </button>
+                    <button id="btn-mount-template" class="btn btn-secondary" type="button" data-i18n="template_open">Mounting template 1:1</button>
                 </div>
                 
                 <div id="instructions-print-area" class="instructions-print-area">
@@ -369,6 +389,10 @@
                             <div class="stat-card">
                                 <span class="stat-val" id="inst-stat-dimensions">0 x 0 mm</span>
                                 <span class="stat-lbl" data-i18n="stat_dimensions">Total dimensions</span>
+                            </div>
+                            <div class="stat-card" id="inst-frame-stat">
+                                <span class="stat-val" id="inst-stat-wall"></span>
+                                <span class="stat-lbl" data-i18n="print_with_frames">With frames</span>
                             </div>
                             <div class="stat-card">
                                 <span class="stat-val" id="inst-stat-hexsize">0 mm</span>
@@ -411,6 +435,79 @@
 
             <!-- RIGHT PANEL: Parameters & Export -->
             <aside class="panel right-panel">
+                <details class="panel-section feature-details" id="selection-tools">
+                    <summary data-i18n="edit_selection_tools">Edit selection</summary>
+                    <p class="field-info" id="edit-selection-count"></p>
+                    <div class="feature-actions">
+                        <button id="btn-edit-clear" type="button" class="btn btn-secondary btn-sm" data-i18n="edit_clear">Clear selection</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="lock" data-i18n="edit_lock">Lock</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="unlock" data-i18n="edit_unlock">Unlock</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="shape" data-i18n="edit_apply_shape">Apply shape draft</button>
+                        <button type="button" class="btn btn-danger-outline btn-sm" data-bulk-edit="remove" data-i18n="edit_remove">Remove selection</button>
+                        <button id="btn-edit-copy" type="button" class="btn btn-secondary btn-sm" data-i18n="edit_copy">Copy</button>
+                        <button id="btn-edit-paste" type="button" class="btn btn-secondary btn-sm" data-i18n="edit_paste">Paste preview</button>
+                    </div>
+                    <div id="edit-paste-location" class="feature-actions" hidden>
+                        <label><span data-i18n="columns">Column</span>
+                            <input id="edit-paste-column" type="number" step="1" class="form-input">
+                        </label>
+                        <label><span data-i18n="rows">Row</span>
+                            <input id="edit-paste-row" type="number" step="1" class="form-input">
+                        </label>
+                        <p class="field-info" data-i18n="edit_paste_help">Click the grid to place the first copied tile. Column 1 is A.</p>
+                    </div>
+                    <label class="form-group"><span data-i18n="edit_choose_photo">Choose a photo</span>
+                        <select id="edit-photo" class="form-select"></select>
+                    </label>
+                    <div class="feature-actions">
+                        <button id="btn-edit-pick-photo" type="button" class="btn btn-secondary btn-sm" data-i18n="edit_pick_photo">Assign by clicking</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="photo" data-i18n="edit_photo_selection">Assign to selection</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="omit" data-i18n="edit_omit_photo">Skip tile artwork</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-bulk-edit="restore" data-i18n="edit_restore_photo" hidden>Restore artwork</button>
+                    </div>
+                    <label class="form-group"><span data-i18n="edit_auto_scope">Auto-fill scope</span>
+                        <select id="edit-photo-scope" class="form-select">
+                            <option value="all" data-i18n="edit_all_tiles">All tiles</option>
+                            <option value="selection" data-i18n="edit_selection_only">Selection</option>
+                        </select>
+                    </label>
+                    <label class="inline-option"><input id="edit-photo-overwrite" type="checkbox">
+                        <span data-i18n="edit_overwrite">Replace existing assignments</span>
+                    </label>
+                    <button id="btn-edit-auto-photo" type="button" class="btn btn-secondary btn-block mt-2" data-i18n="edit_auto_fill">Preview photo layout</button>
+                    <div id="edit-preview-status" class="feature-status" role="status"></div>
+                    <div class="feature-actions">
+                        <button id="btn-edit-apply" type="button" class="btn btn-primary btn-sm" data-i18n="feature_apply" hidden>Apply</button>
+                        <button id="btn-edit-cancel" type="button" class="btn btn-secondary btn-sm" data-i18n="feature_cancel" hidden>Cancel</button>
+                    </div>
+                </details>
+                <details class="panel-section feature-details">
+                    <summary data-i18n="fit_wall_title">Fit to the wall</summary>
+                    <div class="feature-fields" id="fit-wall-controls">
+                        <label><span data-i18n="fit_wall_width">Wall width (mm)</span>
+                            <input id="fit-wall-width" class="form-input" type="number" min="10" max="50000" step="1" value="1200">
+                        </label>
+                        <label><span data-i18n="fit_wall_height">Wall height (mm)</span>
+                            <input id="fit-wall-height" class="form-input" type="number" min="10" max="50000" step="1" value="900">
+                        </label>
+                        <label><span data-i18n="fit_wall_margin_label">Wall margin (mm)</span>
+                            <input id="fit-wall-margin" class="form-input" type="number" min="0" max="20000" step="1" value="20">
+                        </label>
+                        <label><span data-i18n="dilatation_gap">Tile gap (mm)</span>
+                            <input id="fit-wall-gap" class="form-input" type="number" min="0" max="50" step="0.1" value="2">
+                        </label>
+                        <label><span data-i18n="fit_wall_count">Target tile count</span>
+                            <input id="fit-wall-count" class="form-input" type="number" min="1" max="625" step="1" value="12">
+                        </label>
+                    </div>
+                    <div class="feature-actions">
+                        <button id="btn-fit-current" class="btn btn-secondary btn-sm" type="button" data-i18n="fit_wall_current">Fit current layout</button>
+                        <button id="btn-fit-starter" class="btn btn-secondary btn-sm" type="button" data-i18n="fit_wall_starter">Suggest new layouts</button>
+                        <button id="btn-fit-cancel" class="btn btn-secondary btn-sm" type="button" data-i18n="feature_cancel" hidden>Cancel</button>
+                    </div>
+                    <p class="feature-status" id="fit-wall-status" role="status"></p>
+                    <div id="fit-wall-options"></div>
+                </details>
                 <section class="panel-section" id="panel-groups-section">
                     <h2 class="section-title" data-i18n="panel_groups_title">PNG panels for HueForge</h2>
                     <p class="field-info" data-i18n="panel_groups_help">Select adjacent active hexes in PNG groups mode, then save the group.</p>
@@ -425,6 +522,30 @@
                     <p id="panel-selection-status" class="field-info" aria-live="polite"></p>
                     <p id="panel-group-message" class="panel-group-message" role="status" aria-live="polite"></p>
                     <div id="panel-groups-list" class="panel-groups-list"></div>
+                    <details class="feature-details">
+                        <summary data-i18n="auto_panel_title">Group panels for the print bed</summary>
+                        <div id="auto-panel-controls" class="feature-fields">
+                            <label><span data-i18n="auto_bed_margin">Bed margin (mm)</span>
+                                <input id="auto-bed-margin" class="form-input" type="number" min="0" max="499" step="0.5" value="0">
+                            </label>
+                            <label><span data-i18n="auto_panel_scope">Scope</span>
+                                <select id="auto-panel-scope" class="form-select">
+                                    <option value="all" data-i18n="edit_all_tiles">All tiles</option>
+                                    <option value="selection" data-i18n="edit_selection_only">Selection</option>
+                                </select>
+                            </label>
+                            <label class="inline-option"><input id="auto-panel-replace" type="checkbox">
+                                <span data-i18n="auto_panel_replace">Replace groups fully inside scope</span>
+                            </label>
+                        </div>
+                        <div class="feature-actions">
+                            <button id="btn-auto-panel" type="button" class="btn btn-secondary btn-sm" data-i18n="auto_panel_preview">Suggest groups</button>
+                            <button id="btn-auto-panel-apply" type="button" class="btn btn-primary btn-sm" data-i18n="feature_apply" hidden>Apply</button>
+                            <button id="btn-auto-panel-cancel" type="button" class="btn btn-secondary btn-sm" data-i18n="feature_cancel" hidden>Cancel</button>
+                        </div>
+                        <p id="auto-panel-status" class="feature-status" role="status"></p>
+                        <ul id="auto-panel-options" class="feature-list"></ul>
+                    </details>
                 </section>
                 <section class="panel-section">
                     <h2 class="section-title">
@@ -541,6 +662,7 @@
                         </label>
                     </div>
 
+                    <button id="btn-frame-workshop" type="button" class="btn btn-secondary btn-block" data-i18n="frame_workshop">3D preview and accessories</button>
                     <div class="frame-settings-sub">
                         <div class="form-group">
                             <label for="frame-type" data-i18n="frame_type">Frame type</label>
@@ -582,6 +704,32 @@
                             </div>
                         </div>
 
+                        <details class="feature-details">
+                            <summary data-i18n="frame_features">Mounting and cable holes</summary>
+                            <p id="frame-solid-note" class="field-info" data-i18n="frame_features_solid">Available with a backing plate or sleeve.</p>
+                            <div id="frame-solid-options" hidden>
+                                <p class="field-info" data-i18n="frame_auto_holes">Holes are placed automatically. Use 0 mm to omit a hole.</p>
+                                <div class="form-row">
+                                    <label class="col-6"><span data-i18n="frame_magnet_diameter">Magnet Ø (mm)</span>
+                                        <input id="frame-magnet-diameter" class="form-input" type="number" min="0" max="30" step="0.1" value="0">
+                                    </label>
+                                    <label class="col-6"><span data-i18n="frame_magnet_depth_label">Magnet depth (mm)</span>
+                                        <input id="frame-magnet-depth" class="form-input" type="number" min="0.2" max="20" step="0.1" value="2">
+                                    </label>
+                                </div>
+                                <div class="form-row">
+                                    <label class="col-6"><span data-i18n="frame_mount_diameter">Mounting hole Ø (mm)</span>
+                                        <input id="frame-mount-diameter" class="form-input" type="number" min="0" max="20" step="0.1" value="0">
+                                    </label>
+                                    <label class="col-6"><span data-i18n="frame_wire_diameter">LED cable hole Ø (mm)</span>
+                                        <input id="frame-wire-diameter" class="form-input" type="number" min="0" max="20" step="0.1" value="0">
+                                    </label>
+                                </div>
+                                <label class="inline-option"><input id="frame-engrave" type="checkbox">
+                                    <span data-i18n="frame_engrave">Engrave tile code on underside</span>
+                                </label>
+                            </div>
+                        </details>
                         <div class="form-group">
                             <label for="frame-color" data-i18n="frame_color">Visualization color</label>
                             <div class="color-picker-wrapper">
@@ -597,6 +745,14 @@
                         <svg class="icon-inline" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
                         <span data-i18n="export_section">Export</span>
                     </h2>
+                    <p class="field-info" id="print-wall-size"></p>
+                    <details class="feature-details" id="print-report">
+                        <summary data-i18n="print_report">Print check</summary>
+                        <p id="print-report-summary" class="field-info"></p>
+                        <ul id="print-panel-fit" class="feature-list"></ul>
+                        <p id="print-all-clear" class="field-info" data-i18n="print_all_clear">No issues found.</p>
+                        <ul id="print-issues" class="feature-list"></ul>
+                    </details>
                     
                     <button id="btn-export-hexes" class="btn btn-primary btn-block">
                         <svg viewBox="0 0 24 24" class="icon-inline"><path d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.01 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.49-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-3h4v3h3.5L12 17.5zM5.12 5l.81-1h12.06l.82 1H5.12z"/></svg>
@@ -608,6 +764,8 @@
                         <svg viewBox="0 0 24 24" class="icon-inline" style="width:16px;height:16px;margin-right:4px;"><path fill="currentColor" d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
                         <span data-i18n="btn_export_frames_stl">Download Frames (.ZIP STL)</span>
                     </button>
+                    <button id="btn-export-frame-grouped" class="btn btn-secondary btn-block mt-2" type="button" data-i18n="print_grouped">Unique frames (.ZIP STL)</button>
+                    <button id="btn-export-frame-3mf" class="btn btn-secondary btn-block mt-2" type="button" data-i18n="frame_export_3mf">Frames (.3MF)</button>
 
                 </section>
             </aside>
@@ -621,6 +779,80 @@
         </div>
     </div>
     
+    <dialog id="mount-template-dialog" class="feature-dialog" aria-labelledby="mount-template-heading">
+        <div class="feature-dialog-heading">
+            <h2 id="mount-template-heading" data-i18n="template_open">Mounting template 1:1</h2>
+            <button type="button" data-close class="btn btn-secondary btn-sm" data-i18n="feature_close">Close</button>
+        </div>
+        <div class="feature-actions">
+            <label><span data-i18n="template_paper">Paper</span>
+                <select id="mount-template-paper" class="form-select"><option value="a4">A4</option><option value="a3">A3</option></select>
+            </label>
+            <button id="btn-mount-template-print" type="button" class="btn btn-primary" data-i18n="template_print">Print or save as PDF</button>
+        </div>
+        <p id="mount-template-status" class="feature-status" role="status"></p>
+        <p class="field-info" data-i18n="template_help">Print at 100%, without headers or footers. Align the overlapping sheets by their crosses.</p>
+        <div class="feature-fields" id="mount-template-range" hidden>
+            <label><span data-i18n="template_first">First sheet</span>
+                <input id="mount-template-first" class="form-input" type="number" min="1" step="1" value="1">
+            </label>
+            <label><span data-i18n="template_last">Last sheet</span>
+                <input id="mount-template-last" class="form-input" type="number" min="1" step="1" value="1">
+            </label>
+        </div>
+        <div id="mount-template-preview"></div>
+    </dialog>
+    <div id="mount-template-print"></div>
+    <dialog id="frame-workshop-dialog" class="feature-dialog" aria-labelledby="frame-workshop-heading">
+        <div class="feature-dialog-heading">
+            <h2 id="frame-workshop-heading" data-i18n="frame_workshop">3D preview and accessories</h2>
+            <button type="button" data-close class="btn btn-secondary btn-sm" data-i18n="feature_close">Close</button>
+        </div>
+        <div class="feature-fields">
+            <label><span data-i18n="th_code">Code</span><select id="frame-workshop-part" class="form-select"></select></label>
+            <label><span data-i18n="frame_view_model">Model</span>
+                <select id="frame-workshop-kind" class="form-select">
+                    <option value="frame" data-i18n="guide_frame">Frame</option>
+                    <option value="coupon" data-i18n="frame_sample">Clearance sample</option>
+                </select>
+            </label>
+        </div>
+        <div class="feature-actions" id="frame-workshop-sample-controls" hidden>
+            <label><span data-i18n="frame_clearance">Clearance (mm)</span>
+                <select id="frame-workshop-clearance" class="form-select">
+                    <option value="0.1">0.1 mm</option><option value="0.2" selected>0.2 mm</option><option value="0.3">0.3 mm</option>
+                    <option value="0.4">0.4 mm</option><option value="0.5">0.5 mm</option>
+                </select>
+            </label>
+            <button id="btn-frame-apply-clearance" type="button" class="btn btn-secondary btn-sm" data-i18n="frame_apply_clearance">Use this clearance</button>
+            <button id="btn-export-frame-coupons" type="button" class="btn btn-primary btn-sm" data-i18n="frame_export_samples">Download 5 samples and the reference (.ZIP STL)</button>
+        </div>
+        <canvas id="frame-model-canvas" tabindex="0" role="img" aria-describedby="frame-view-help"></canvas>
+        <p id="frame-view-help" class="field-info" data-i18n="frame_view_help">Drag or use arrow keys to rotate. Use + or − to zoom.</p>
+        <div class="feature-actions">
+            <button id="btn-frame-model-top" type="button" class="btn btn-secondary btn-sm" data-i18n="frame_view_top">Top</button>
+            <button id="btn-frame-model-bottom" type="button" class="btn btn-secondary btn-sm" data-i18n="frame_view_bottom">Underside</button>
+            <button id="btn-frame-model-in" type="button" class="btn btn-secondary btn-sm" data-i18n="zoom_in">Zoom in</button>
+            <button id="btn-frame-model-out" type="button" class="btn btn-secondary btn-sm" data-i18n="zoom_out">Zoom out</button>
+            <button id="btn-frame-model-reset" type="button" class="btn btn-secondary btn-sm" data-i18n="zoom_fit">Fit to screen</button>
+        </div>
+        <p class="feature-status" id="frame-workshop-status" role="status"></p>
+        <details class="feature-details" id="frame-accessory-options">
+            <summary data-i18n="frame_accessories">Bridges and spacers</summary>
+            <p class="field-info" data-i18n="frame_accessory_help">Glue bridges to compatible solid-backed frames. Use the spacer between tiles during mounting.</p>
+            <div class="feature-fields">
+                <label><span data-i18n="frame_bridge_width">Bridge width (mm)</span>
+                    <input id="frame-bridge-width" class="form-input" type="number" min="3" max="30" step="0.5" value="8">
+                </label>
+                <label><span data-i18n="frame_accessory_height">Thickness (mm)</span>
+                    <input id="frame-accessory-height" class="form-input" type="number" min="0.8" max="10" step="0.1" value="2">
+                </label>
+            </div>
+            <p class="feature-status" id="frame-accessory-status" role="status"></p>
+            <button id="btn-export-frame-accessories" type="button" class="btn btn-primary btn-sm" data-i18n="frame_export_accessories">Download mounting parts (.ZIP STL)</button>
+        </details>
+    </dialog>
+
     <!-- Scripts modules -->
     <script type="module" src="js/app.js?v=1.0.3"></script>
 </body>

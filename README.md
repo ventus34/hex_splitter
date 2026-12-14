@@ -23,7 +23,7 @@ Open **http://127.0.0.1:8080**. Set a different port with `PORT=8081 npm start`.
 
 1. **Build your layout.** Set the rows, columns, tile size, gap, and flat-top or pointy-top orientation. Click **Create grid** to apply the row and column count. Select a tile to add neighbors, remove it, or open **Shape** to make a half hex or cut it from multiple sides.
 2. **Add your artwork.** Drop photos into the **Image Library**. Use one image across the whole wall, assign separate images to individual tiles, or span a single image across a selection. Rotate, zoom, or reposition the artwork to adjust the crop.
-3. **Check the fit.** Open **Wall Preview** to see the artwork with optional frames, gaps, tile labels, and a ruler. Enable the print-bed check to flag tiles or frames that exceed your printer's X/Y dimensions.
+3. **Check the fit.** Open **Wall Preview** to see the artwork with optional frames, gaps, tile labels, and a ruler. Open **Print check** for production dimensions, image resolution, missing artwork and print-bed results for tiles, frames and PNG panels.
 4. **Export and assemble.** Download the artwork and any frame files, then use the **Assembly Guide** to match each piece to its tile code and position.
 
 ### Wall preview
@@ -36,6 +36,16 @@ The guide includes a labeled wall map, overall dimensions, and a tile list with 
 
 ![Assembly Guide with overall dimensions, a labeled wall map, and tile and frame thumbnails](screenshots/assembly-guide.webp)
 
+Choose **Mounting template 1:1** for full-size outlines on A4 or A3. Each sheet includes alignment marks, the positions of the parts and a 100 mm ruler. Print at 100% with browser headers and footers off. Measure the ruler before aligning the sheets along their 10 mm overlaps. You can print a range of sheets at a time.
+
+## Editing and fitting the wall
+
+- Use **Select multiple** to tap tiles or drag a selection box. Shift extends the selection. Ctrl or Cmd toggles individual tiles. On the keyboard, use the arrows to move and Space to toggle tiles in multi-select mode. Escape clears the selection.
+- Open **Edit selection** to lock tiles, apply the current shape draft, copy or remove tiles, or assign a photo. Copying gives complete shared crops, seams and PNG groups their own copies. A partial selection keeps its individual crops and omits the incomplete groups and seams. Locked tiles retain their position, shape and crop. Unlock them before changing the geometry of the whole wall or editing a shared photo that affects them. When adding a tile would extend the wall beyond its photo, the planner refits the unlocked tiles.
+- Choose a photo and **Assign by clicking** to assign it without dragging. In single-image mode this selects the wall photo. In the other modes you can tap tiles or auto-fill them in row order, using the order in the image library. Use **Skip tile artwork** to mark a tile that should still appear in the assembly guide and frame export. In single-image mode, select omitted tiles and use **Restore artwork** to put the wall photo back.
+- When moving a photo, **Crop guides** snap to the center or an edge. Hold Alt to pause snapping, or turn the guides off.
+- **Fit to the wall** finds a tile size for the current layout or suggests new layouts for a target tile count. It accounts for the wall margins, frame outlines and active print-bed checks. Half tiles scale with the layout while custom cuts, splits and corner seams keep their recorded millimeter measurements.
+
 ## Export options
 
 | Output | What you get |
@@ -43,8 +53,22 @@ The guide includes a labeled wall map, overall dimensions, and a tile list with 
 | **Tile artwork** | One PNG or JPEG per assigned tile in a ZIP. PNG preserves transparency. Choose a DPI or retain the source resolution. |
 | **HueForge panels** | One transparent PNG per group in a ZIP. Each filename includes the physical width and height in millimeters. |
 | **Printable frames (beta)** | STL files in a ZIP for hollow outlines, backing plates, or sleeves with a lip. Configure the clearance, width, and thickness in millimeters. |
+| **Unique frames** | One STL per identical geometry, with quantities and tile codes in `print-list.csv`. The identifiers match the colored assembly map. |
+| **Frames in 3MF** | Frame geometries and their instances in millimeters. The instances retain their assembly positions. Arrange them on print plates in your slicer. [3MF Core Specification](https://github.com/3MFConsortium/spec_core/blob/master/3MF%20Core%20Specification.md) |
 
 To create a **HueForge panel**, switch to **PNG groups** in the planner, select two or more connected tiles, and click **Save group**. Assign artwork to every tile in the group, then click **Download PNG groups (.ZIP)**. The **Panel gap** changes the spacing in the exported panel and preserves each tile's shape and crop. Use the dimensions in the filename to size the panel in HueForge.
+
+Use **Group panels for the print bed** to preview connected groups that fit at 0° or 90° after accounting for the bed margin and raster limits. Edit a proposal with tile codes or keep individual tiles separate. The planner leaves tiles with omitted artwork out of new groups and preserves existing groups by default.
+
+The **Image quality** overlay compares the lower effective source PPI of the two axes with the requested export DPI. Green meets the target. Yellow indicates enlargement by up to 2× and pink indicates more than 2×. Gray marks tiles without a photo. In Original mode a PNG panel uses the highest source density among its members, and the overlay flags members that need enlargement to match it.
+
+## 3D frame setup
+
+Open **3D preview and accessories** to inspect a selected frame from above or below. The preview and STL and 3MF exports use the same triangles. The sample ZIP contains five corner sockets with clearances from 0.1 to 0.5 mm and one matching reference insert. Try the insert in the sockets. One dot marks each tenth of a millimeter. Select the clearance that fits and apply it to the project.
+
+Backing plates and sleeves support magnet recesses, through holes for fasteners and LED cables, and underside tile codes. Hole placement is automatic. A diameter of zero omits the hole. The print report points out floors or contours that are too small for the selected features. Each engraved code makes its frame distinct for export.
+
+**Bridges and spacers** exports bridges to glue to compatible solid-backed frames and a spacer sized to the tile gap. The mounting CSV gives bridge locations in millimeters from the upper-left corner of the assembly and lists the adjacent parts that could not accept a bridge.
 
 ## Save and reuse your work
 

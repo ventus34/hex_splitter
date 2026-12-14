@@ -1,46 +1,26 @@
 import HexMath from './hex-math.js';
 
-class STLModel {
-    constructor(name = "ramka") {
-        this.name = name;
-        this.triangles = [];
-    }
+import { Mesh, ccw, cross2, inwardDistance, polygonArea, rounded } from './mesh.js';
+import { planFrameFeatures } from './frame-features.js';
 
-    addTriangle(p1, p2, p3) {
-        // Compute face normal using cross product of (p2-p1) and (p3-p1)
-        const ux = p2.x - p1.x;
-        const uy = p2.y - p1.y;
-        const uz = p2.z - p1.z;
-        const vx = p3.x - p1.x;
-        const vy = p3.y - p1.y;
-        const vz = p3.z - p1.z;
-        const nx = uy * vz - uz * vy;
-        const ny = uz * vx - ux * vz;
-        const nz = ux * vy - uy * vx;
-        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-        const normal = len > 0 ? { x: nx / len, y: ny / len, z: nz / len } : { x: 0, y: 0, z: 1 };
-        this.triangles.push({ p1, p2, p3, normal });
-    }
+export function frameOptions(config) {
+    return {
+        type: config.frameType ?? 'outline', width: config.frameWidth ?? 2,
+        clearance: config.frameClearance ?? 0.2, height: config.frameHeight ?? 10, base: config.frameSleeveBase ?? 1.2,
+        ...config.frameFeatures
+    };
+}
 
-    addQuad(p1, p2, p3, p4) {
-        this.addTriangle(p1, p2, p3);
-        this.addTriangle(p1, p3, p4);
-    }
-
-    getString() {
-        let s = `solid ${this.name}\n`;
-        for (const t of this.triangles) {
-            s += `  facet normal ${t.normal.x.toFixed(6)} ${t.normal.y.toFixed(6)} ${t.normal.z.toFixed(6)}\n`;
-            s += `    outer loop\n`;
-            s += `      vertex ${t.p1.x.toFixed(6)} ${t.p1.y.toFixed(6)} ${t.p1.z.toFixed(6)}\n`;
-            s += `      vertex ${t.p2.x.toFixed(6)} ${t.p2.y.toFixed(6)} ${t.p2.z.toFixed(6)}\n`;
-            s += `      vertex ${t.p3.x.toFixed(6)} ${t.p3.y.toFixed(6)} ${t.p3.z.toFixed(6)}\n`;
-            s += `    endloop\n`;
-            s += `  endfacet\n`;
-        }
-        s += `endsolid ${this.name}\n`;
-        return s;
-    }
+// Offset outlines should be convex. Testing every vertex against each edge
+// also rejects self-intersections and edges collapsed by coordinate rounding.
+function isConvexOutline(polygon) {
+    return polygon.length >= 3 && polygonArea(polygon) >= 1e-6 && polygon.every((a, index) => {
+        const next = (index + 1) % polygon.length;
+        const b = polygon[next];
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        return length > 1e-6 && polygon.every((point, i) =>
+            i === index || i === next || cross2(a, b, point) > length * 1e-8);
+    });
 }
 
 const FrameGenerator = {
@@ -201,203 +181,61 @@ const FrameGenerator = {
         return "#" + (0x1000000 + (R<255?R<0?0:R:255)*0x10000 + (G<255?G<0?0:G:255)*0x100 + (B<255?B<0?0:B:255)).toString(16).slice(1);
     },
 
-    /**
-     * Generuje plik STL dla ramki (trójwymiarowy model do druku 3D)
-     */
-    generateFrameSTL(cell, gridManager, type, widthMm, clearanceMm, heightMm, baseThicknessMm = 1.2) {
-        const { innerVerticesMm, outerVerticesMm } = this.getFrameVerticesMm(cell, gridManager, widthMm, clearanceMm);
-        
-        if (!outerVerticesMm || outerVerticesMm.length < 3 ||
-            !Number.isFinite(heightMm) || heightMm <= 0 ||
-            !Number.isFinite(baseThicknessMm) || baseThicknessMm <= 0) {
-            return '';
+    describe(cell, grid, options = frameOptions(grid.config)) {
+        const { type, width, clearance, height, base } = options;
+        const { innerVerticesMm, outerVerticesMm } = this.getFrameVerticesMm(cell, grid, width, clearance);
+        const bounds = HexMath.getPolygonBounds(outerVerticesMm);
+        const center = { x: (bounds.minX + bounds.maxX) / 2, y: (bounds.minY + bounds.maxY) / 2 };
+        const local = polygon => ccw(polygon.map(point => ({
+            x: rounded(point.x - center.x), y: rounded(center.y - point.y)
+        })));
+        const outer = local(outerVerticesMm);
+        const inner = local(innerVerticesMm);
+        const floor = type === 'sleeve' ? rounded(Math.min(base, height - 0.4)) : type === 'backing' ? height : 0;
+        const label = cell?.label ?? 'custom';
+        const model = { label, type, outer, inner, floor, height, bounds, center, innerVerticesMm, outerVerticesMm };
+        if (!isConvexOutline(outer) ||
+            !['outline', 'backing', 'sleeve'].includes(type) ||
+            !Number.isFinite(height) || height <= 0 ||
+            !Number.isFinite(base) || base <= 0 || (type === 'sleeve' && floor <= 0)) {
+            return { ...model, error: 'export_invalid_frame' };
         }
+        // Offset polygons can turn inside out once a shared wall has collapsed.
+        if (type !== 'backing' && (inner.length !== outer.length ||
+            inner.some(point => !(inwardDistance(outer, point) > 1e-6)))) {
+            return { ...model, error: 'export_invalid_frame' };
+        }
+        const features = type === 'outline' ? { holes: [] } :
+            planFrameFeatures(label, type === 'sleeve' ? inner : outer, floor, options);
+        return { ...model, ...features };
+    },
 
-        // 1. Oblicz środek ciężkości (bbox) w celu wycentrowania modelu w punkcie (0, 0)
-        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-        outerVerticesMm.forEach(v => {
-            if (v.x < minX) minX = v.x;
-            if (v.x > maxX) maxX = v.x;
-            if (v.y < minY) minY = v.y;
-            if (v.y > maxY) maxY = v.y;
-        });
-        const cx = (minX + maxX) / 2;
-        const cy = (minY + maxY) / 2;
-
-        // Pomocnicza funkcja do wymuszenia winding order Counter-Clockwise (CCW) w układzie kartezjańskim
-        const makeCCW = (polygon) => {
-            let area = 0;
-            const n = polygon.length;
-            for (let i = 0; i < n; i++) {
-                const p1 = polygon[i];
-                const p2 = polygon[(i + 1) % n];
-                area += (p1.x * p2.y - p2.x * p1.y);
+    buildMesh(model) {
+        if (model.error) return null;
+        const { label, outer, inner, type, floor, height, holes } = model;
+        const mesh = new Mesh('ramka_' + label);
+        const through = holes.filter(hole => hole.through).map(hole => hole.polygon);
+        if (type !== 'outline') {
+            mesh.cap(outer, holes.map(hole => hole.polygon), 0, false);
+            const top = type === 'sleeve' ? inner : outer;
+            mesh.cap(top, through, floor, true);
+            for (const hole of holes) {
+                mesh.walls(hole.polygon, 0, hole.depth, true);
+                if (!hole.through) mesh.cap(hole.polygon, [], hole.depth, false);
             }
-            if (area < 0) {
-                polygon.reverse();
-            }
-            return polygon;
-        };
-
-        // Przekształć wierzchołki na współrzędne lokalne z odwróconą osią Y (dla poprawnej orientacji w druku 3D)
-        const localOuter = makeCCW(outerVerticesMm.map(v => ({ x: v.x - cx, y: -(v.y - cy) })));
-        const localInner = makeCCW(innerVerticesMm.map(v => ({ x: v.x - cx, y: -(v.y - cy) })));
-
+        }
         if (type !== 'backing') {
-            if (localInner.length !== localOuter.length) return '';
-            const hasCollapsedWall = localOuter.some((outer, index) => {
-                const next = localOuter[(index + 1) % localOuter.length];
-                const inner = localInner[index];
-                const edgeLength = Math.hypot(next.x - outer.x, next.y - outer.y);
-                const distance = ((next.x - outer.x) * (inner.y - outer.y) - (next.y - outer.y) * (inner.x - outer.x)) / edgeLength;
-                return distance <= 1e-6;
-            });
-            if (hasCollapsedWall) return '';
+            mesh.walls(inner, floor, height, true);
+            mesh.cap(outer, [inner], height, true);
         }
-        const n = localOuter.length;
-        const H = heightMm;
-        const B = Math.min(baseThicknessMm, H - 0.4); // Zabezpieczenie przed ujemną wysokością rantów
-        if (B <= 0) return '';
+        if (type === 'outline') mesh.cap(outer, [inner], 0, false);
+        mesh.walls(outer, 0, height);
+        return mesh;
+    },
 
-        const writer = new STLModel(`ramka_${cell ? cell.label : 'custom'}`);
-
-        if (type === 'backing') {
-            // Płyta pełna (solid backing plate)
-            // Dół (z = 0) - CW
-            for (let i = 1; i < n - 1; i++) {
-                writer.addTriangle(
-                    { x: localOuter[0].x, y: localOuter[0].y, z: 0 },
-                    { x: localOuter[i+1].x, y: localOuter[i+1].y, z: 0 },
-                    { x: localOuter[i].x, y: localOuter[i].y, z: 0 }
-                );
-            }
-            // Góra (z = H) - CCW
-            for (let i = 1; i < n - 1; i++) {
-                writer.addTriangle(
-                    { x: localOuter[0].x, y: localOuter[0].y, z: H },
-                    { x: localOuter[i].x, y: localOuter[i].y, z: H },
-                    { x: localOuter[i+1].x, y: localOuter[i+1].y, z: H }
-                );
-            }
-            // Ściany boczne zewnętrzne
-            for (let i = 0; i < n; i++) {
-                const p1 = localOuter[i];
-                const p2 = localOuter[(i + 1) % n];
-                writer.addQuad(
-                    { x: p1.x, y: p1.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: H },
-                    { x: p1.x, y: p1.y, z: H }
-                );
-            }
-        } 
-        else if (type === 'outline') {
-            // Ramka pusta (hollow outline frame)
-            // Dół (z = 0) - pierścień annulus (CW)
-            for (let i = 0; i < n; i++) {
-                const o1 = localOuter[i];
-                const o2 = localOuter[(i + 1) % n];
-                const i1 = localInner[i];
-                const i2 = localInner[(i + 1) % n];
-                writer.addQuad(
-                    { x: o1.x, y: o1.y, z: 0 },
-                    { x: i1.x, y: i1.y, z: 0 },
-                    { x: i2.x, y: i2.y, z: 0 },
-                    { x: o2.x, y: o2.y, z: 0 }
-                );
-            }
-            // Góra (z = H) - pierścień annulus (CCW)
-            for (let i = 0; i < n; i++) {
-                const o1 = localOuter[i];
-                const o2 = localOuter[(i + 1) % n];
-                const i1 = localInner[i];
-                const i2 = localInner[(i + 1) % n];
-                writer.addQuad(
-                    { x: o1.x, y: o1.y, z: H },
-                    { x: o2.x, y: o2.y, z: H },
-                    { x: i2.x, y: i2.y, z: H },
-                    { x: i1.x, y: i1.y, z: H }
-                );
-            }
-            // Ściany boczne zewnętrzne
-            for (let i = 0; i < n; i++) {
-                const p1 = localOuter[i];
-                const p2 = localOuter[(i + 1) % n];
-                writer.addQuad(
-                    { x: p1.x, y: p1.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: H },
-                    { x: p1.x, y: p1.y, z: H }
-                );
-            }
-            // Ściany boczne wewnętrzne
-            for (let i = 0; i < n; i++) {
-                const p1 = localInner[i];
-                const p2 = localInner[(i + 1) % n];
-                writer.addQuad(
-                    { x: p2.x, y: p2.y, z: 0 },
-                    { x: p1.x, y: p1.y, z: 0 },
-                    { x: p1.x, y: p1.y, z: H },
-                    { x: p2.x, y: p2.y, z: H }
-                );
-            }
-        } 
-        else if (type === 'sleeve') {
-            // Obwoluta z dnem (sleeve with pocket)
-            // Cały dół (z = 0) - CW
-            for (let i = 1; i < n - 1; i++) {
-                writer.addTriangle(
-                    { x: localOuter[0].x, y: localOuter[0].y, z: 0 },
-                    { x: localOuter[i+1].x, y: localOuter[i+1].y, z: 0 },
-                    { x: localOuter[i].x, y: localOuter[i].y, z: 0 }
-                );
-            }
-            // Dno kieszeni wewnętrznej (z = B) - CCW
-            for (let i = 1; i < n - 1; i++) {
-                writer.addTriangle(
-                    { x: localInner[0].x, y: localInner[0].y, z: B },
-                    { x: localInner[i].x, y: localInner[i].y, z: B },
-                    { x: localInner[i+1].x, y: localInner[i+1].y, z: B }
-                );
-            }
-            // Góra rantów (z = H) - pierścień annulus (CCW)
-            for (let i = 0; i < n; i++) {
-                const o1 = localOuter[i];
-                const o2 = localOuter[(i + 1) % n];
-                const i1 = localInner[i];
-                const i2 = localInner[(i + 1) % n];
-                writer.addQuad(
-                    { x: o1.x, y: o1.y, z: H },
-                    { x: o2.x, y: o2.y, z: H },
-                    { x: i2.x, y: i2.y, z: H },
-                    { x: i1.x, y: i1.y, z: H }
-                );
-            }
-            // Ściany zewnętrzne (od z = 0 do z = H)
-            for (let i = 0; i < n; i++) {
-                const p1 = localOuter[i];
-                const p2 = localOuter[(i + 1) % n];
-                writer.addQuad(
-                    { x: p1.x, y: p1.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: 0 },
-                    { x: p2.x, y: p2.y, z: H },
-                    { x: p1.x, y: p1.y, z: H }
-                );
-            }
-            // Ściany wewnętrzne kieszeni (od z = B do z = H)
-            for (let i = 0; i < n; i++) {
-                const p1 = localInner[i];
-                const p2 = localInner[(i + 1) % n];
-                writer.addQuad(
-                    { x: p2.x, y: p2.y, z: B },
-                    { x: p1.x, y: p1.y, z: B },
-                    { x: p1.x, y: p1.y, z: H },
-                    { x: p2.x, y: p2.y, z: H }
-                );
-            }
-        }
-
-        return writer.getString();
+    generateFrameSTL(cell, grid, type, width, clearance, height, base = 1.2) {
+        const options = { ...frameOptions(grid.config), type, width, clearance, height, base };
+        return this.buildMesh(this.describe(cell, grid, options))?.stl() ?? '';
     }
 };
 

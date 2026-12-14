@@ -9,6 +9,7 @@ coverage/
 
 # Local audit materials and generated exports
 /audits/
+/roadmap/
 /scripts/benchmark.mjs
 *.hexproj
 *.stl

@@ -1,5 +1,5 @@
 import HexMath from './hex-math.js';
-import FrameGenerator from './frame-generator.js';
+import { frameGroupColor, frameGroupId, framePlan } from './print-geometry.js';
 import { expandCellParts } from './corner-seams.js';
 import { i18n } from './i18n.js';
 import { cellKey } from './grid-topology.js';
@@ -102,7 +102,10 @@ export default class AssemblyGuide {
         if (revision !== this.revision) return;
         const { grid } = this;
         const cells = grid.getActiveCells().sort((a, b) => a.row - b.row || a.col - b.col);
-        const { frameEnable, frameWidth, frameClearance, hexSize, orientation, gap } = grid.config;
+        const { frameEnable, hexSize, orientation, gap } = grid.config;
+        const plan = framePlan(grid);
+        const frames = new Map(plan.parts.map(({ part, frame }) => [part.label, frame]));
+        const frameGroups = new Map(plan.groups.flatMap(group => group.parts.map(part => [part.label, group])));
         const frameType = document.getElementById('frame-type').value;
         const frameColor = document.getElementById('frame-color').value;
         const panels = new Map();
@@ -112,11 +115,14 @@ export default class AssemblyGuide {
         const items = cells.flatMap(cell => expandCellParts(cell, grid.config)).map(part => ({
             cell: part,
             tile: part.sourceShape?.kind === 'split' ? HexMath.getCellVertices(part, grid.config) : grid.getCellVertices(part),
-            frame: frameEnable ? FrameGenerator.getFrameVerticesMm(part, grid, frameWidth, frameClearance) : null,
+            frame: frames.get(part.label),
+            model: frameGroups.get(part.label),
             panel: panels.get(cellKey(part.q, part.r))
         }));
         document.getElementById('inst-stat-total').textContent = items.length;
-        document.getElementById('inst-stat-dimensions').textContent = dimensions(grid.getBoundingBoxMm());
+        document.getElementById('inst-stat-dimensions').textContent = dimensions(plan.tiles);
+        document.getElementById('inst-stat-wall').textContent = dimensions(plan.wall);
+        document.getElementById('inst-frame-stat').hidden = !frameEnable;
         document.getElementById('inst-stat-hexsize').textContent = `${hexSize} mm`;
         document.getElementById('inst-stat-gap').textContent = `${gap} mm`;
         this.drawMap(items);
@@ -144,7 +150,7 @@ export default class AssemblyGuide {
         if (revision === this.revision) this.rendered = revision;
     }
 
-    buildRow({ cell, tile, frame, panel }, { thumbnailGrid, frameType, frameColor }) {
+    buildRow({ cell, tile, frame, panel, model }, { thumbnailGrid, frameType, frameColor }) {
         const row = document.createElement('tr');
         const code = document.createElement('th');
         code.scope = 'row';
@@ -168,7 +174,13 @@ export default class AssemblyGuide {
         }
 
         const frameColumn = row.insertCell();
-        if (frame?.outerVerticesMm.length) frameColumn.append(this.frameThumbnail(cell, frame, frameType, frameColor));
+        if (model) {
+            frameColumn.append(this.frameThumbnail(cell, frame, frameType, frameColor));
+            const type = document.createElement('span');
+            type.dataset.frameModel = frameGroupId(model);
+            type.textContent = `${type.dataset.frameModel} · ×${model.parts.length}`;
+            frameColumn.append(type);
+        }
         else frameColumn.textContent = i18n.t(frame ? 'gen_error' : 'frames_disabled');
 
         const details = row.insertCell();
@@ -235,7 +247,7 @@ export default class AssemblyGuide {
         const project = ({ x, y }) => ({ x: (x - bounds.minX) * scale + padding, y: (y - bounds.minY) * scale + padding });
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        for (const { tile, frame, cell } of items) {
+        for (const { tile, frame, cell, model } of items) {
             if (!tile.length) continue;
             if (frame?.outerVerticesMm.length) {
                 ctx.beginPath();
@@ -245,8 +257,11 @@ export default class AssemblyGuide {
             }
             ctx.beginPath();
             drawPath(ctx, tile, project);
-            ctx.fillStyle = '#f1f3f5';
+            ctx.save();
+            ctx.globalAlpha = model ? 0.26 : 1;
+            ctx.fillStyle = model ? frameGroupColor(model.number) : '#f1f3f5';
             ctx.fill();
+            ctx.restore();
             ctx.strokeStyle = '#59616c';
             ctx.lineWidth = 1.2;
             ctx.stroke();
@@ -257,7 +272,11 @@ export default class AssemblyGuide {
             const { width, height } = HexMath.getPolygonBounds(tile);
             ctx.font = `600 ${Math.max(13, Math.min(55, height * scale * 0.25))}px sans-serif`;
             ctx.fillStyle = '#111';
-            ctx.fillText(cell.label, x, y, Math.max(12, width * scale * 0.78));
+            ctx.fillText(cell.label, x, model ? y - 6 : y, Math.max(12, width * scale * 0.78));
+            if (model && height * scale > 22) {
+                ctx.font = `600 ${Math.max(9, Math.min(20, height * scale * 0.14))}px sans-serif`;
+                ctx.fillText(frameGroupId(model), x, y + Math.min(19, height * scale * 0.19), Math.max(12, width * scale * 0.78));
+            }
         }
     }
 }

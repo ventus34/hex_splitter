@@ -1,6 +1,8 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
 import { expandCellParts, getCellSideCutDepth, getSideOutwardNormal, oppositeSide } from './corner-seams.js';
+import { QUALITY_COLORS } from './print-report.js';
+import { snapAxis } from './image-snap.js';
 
 class WallPlanner {
     constructor(canvasId, gridManager, imageProcessor) {
@@ -21,15 +23,10 @@ class WallPlanner {
         this.startY = 0;
         this.hoveredCellKey = null;
         
-        // Drag over image state
-        this.draggedImageId = null;
-
         // Tryb interakcji (siatka / przesuwanie zdjęć)
         this.interactionMode = 'grid'; // 'grid' | 'image' | 'groups'
         this.isDraggingImage = false;
         this.draggedCell = null;
-        this.lastMouseX = 0;
-        this.lastMouseY = 0;
 
         this.renderRequested = false;
         this.renderTransform = null;
@@ -116,56 +113,6 @@ class WallPlanner {
         return { x: screenX, y: screenY };
     }
 
-    /**
-     * Przypisuje grupę komórek do jednego obrazu w trybie span
-     */
-    assignGroupToCells(targetCells, imageId) {
-        if (!targetCells || targetCells.length === 0) return;
-
-        // 1. Znajdź wszystkie stare grupy, które zostaną zmodyfikowane
-        const modifiedGroupIds = new Set();
-        targetCells.forEach(cell => {
-            if (cell.groupId) {
-                modifiedGroupIds.add(cell.groupId);
-            }
-        });
-
-        // 2. Nadaj nowy groupId i imageId dla targetCells
-        const newGroupId = 'group_' + Math.random().toString(36).substr(2, 9);
-        targetCells.forEach(cell => {
-            cell.groupId = newGroupId;
-            cell.imageId = imageId;
-        });
-
-        // 3. Oblicz mapowanie dla nowej grupy
-        const imageObj = this.imageProcessor.getImage(imageId);
-        this.imageProcessor.recalculateGroupImageMapping(
-            this.gridManager,
-            targetCells,
-            imageId,
-            (imageObj ? imageObj.zoom : 1.0) || 1.0,
-            0,
-            0
-        );
-
-        // 4. Zaktualizuj stare grupy, z których zabraliśmy heksy
-        modifiedGroupIds.forEach(oldGroupId => {
-            if (oldGroupId === newGroupId) return;
-            const remainingCells = this.gridManager.getAllCells().filter(c => c.enabled && c.groupId === oldGroupId);
-            if (remainingCells.length > 0) {
-                const firstCell = remainingCells[0];
-                this.imageProcessor.recalculateGroupImageMapping(
-                    this.gridManager,
-                    remainingCells,
-                    firstCell.imageId,
-                    firstCell.groupZoom || 1.0,
-                    firstCell.groupShiftX || 0,
-                    firstCell.groupShiftY || 0
-                );
-            }
-        });
-    }
-
     getSelectedCell() {
         return this.selectedCellKey ? this.gridManager.cells.get(this.selectedCellKey) ?? null : null;
     }
@@ -183,6 +130,8 @@ class WallPlanner {
     }
 
     handleCanvasKeydown(e) {
+        const active = this.getSelectedCell() ?? this.gridManager.getActiveCells()[0];
+        if (this.selectionEditor?.keyboard(e, active)) { e.preventDefault(); return; }
         if (e.key === 'Escape') {
             if (this.interactionMode === 'groups') {
                 this.panelController?.resetSelection();
@@ -198,7 +147,7 @@ class WallPlanner {
             return;
         }
 
-        const current = this.getSelectedCell() ?? this.gridManager.getAllCells()[0];
+        const current = active;
         if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
             if (this.interactionMode === 'groups') this.panelController?.selectCell(current);
@@ -225,12 +174,24 @@ class WallPlanner {
             if (score < bestScore) { best = cell; bestScore = score; }
         }
         const target = best ?? current;
-        if (this.interactionMode === 'grid') this.gridEditor?.setSelection(target);
+        if (this.interactionMode === 'grid') {
+            if (e.shiftKey && this.selectionEditor) {
+                this.selectionEditor.anchor ??= current;
+                const origin = this.selectionEditor.anchor;
+                const { hexSize, orientation, gap, stagger } = this.gridManager.config;
+                this.selectionEditor.selectRect(
+                    HexMath.axialToPixel(origin.q, origin.r, hexSize, orientation, gap, stagger),
+                    HexMath.axialToPixel(target.q, target.r, hexSize, orientation, gap, stagger), true
+                );
+            }
+            this.gridEditor?.setSelection(target);
+        }
         else {
             this.selectedCellKey = `${target.q},${target.r}`;
             this.hoveredCellKey = this.selectedCellKey;
             const liveStatus = document.getElementById('planner-live-status');
             if (liveStatus) liveStatus.textContent = target.label;
+            this.canvas.dispatchEvent(new Event('tilefocus'));
             this.scheduleRender();
         }
         this.revealCell(target);
@@ -257,6 +218,7 @@ class WallPlanner {
 
         // Mousedown / Touchstart
         this.canvas.addEventListener('pointerdown', e => {
+            if (this.selectionEditor?.pointerDown(e)) return;
             if (e.pointerType === 'touch') {
                 e.preventDefault();
                 this.canvas.setPointerCapture?.(e.pointerId);
@@ -280,35 +242,7 @@ class WallPlanner {
                 const cell = this.getCellAtClientPoint(e.clientX, e.clientY);
                 
                 if (this.interactionMode === 'image') {
-                    // Tryb przesuwania obrazu
-                    const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-                    if (imageMode === 'single') {
-                        // W trybie jednej grafiki na całą ścianę przeciągamy całą siatkę (o ile jest aktywny obraz)
-                        if (this.imageProcessor.activeImageId) {
-                            this.isDraggingImage = true;
-                            this.lastMouseX = e.clientX;
-                            this.lastMouseY = e.clientY;
-                            this.canvas.style.cursor = 'grabbing';
-                        }
-                    } else if (imageMode === 'multi') {
-                        // W trybie wielu grafik przeciągamy obraz w konkretnym heksie
-                        if (cell && cell.enabled && cell.imageId && cell.cropRegion) {
-                            this.isDraggingImage = true;
-                            this.draggedCell = cell;
-                            this.lastMouseX = e.clientX;
-                            this.lastMouseY = e.clientY;
-                            this.canvas.style.cursor = 'grabbing';
-                        }
-                    } else if (imageMode === 'span') {
-                        // W trybie span przeciągamy obraz w grupie heksów
-                        if (cell && cell.enabled && cell.imageId && cell.groupId && cell.cropRegion) {
-                            this.isDraggingImage = true;
-                            this.draggedCell = cell;
-                            this.lastMouseX = e.clientX;
-                            this.lastMouseY = e.clientY;
-                            this.canvas.style.cursor = 'grabbing';
-                        }
-                    }
+                    this.beginImageDrag(e, cell);
                 } else if (this.interactionMode === 'groups') {
                     if (cell) this.panelController?.selectCell(cell);
                 }
@@ -320,6 +254,7 @@ class WallPlanner {
 
         // Pointer movement handles mouse, pen and touch with the same coordinate path.
         this.canvas.addEventListener('pointermove', e => {
+            if (this.selectionEditor?.pointerMove(e)) return;
             if (this.pendingTouch) {
                 const dx = e.clientX - this.pendingTouch.x;
                 const dy = e.clientY - this.pendingTouch.y;
@@ -343,79 +278,7 @@ class WallPlanner {
                 this.panY = e.clientY - this.startY;
                 this.scheduleRender();
             } else if (this.isDraggingImage) {
-                const dx = e.clientX - this.lastMouseX;
-                const dy = e.clientY - this.lastMouseY;
-                this.lastMouseX = e.clientX;
-                this.lastMouseY = e.clientY;
-
-                const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-                if (imageMode === 'single') {
-                    // Przesuwanie całej grafiki w tle
-                    this.gridManager.config.singleImageOffsetX = (this.gridManager.config.singleImageOffsetX || 0) + dx / this.zoom;
-                    this.gridManager.config.singleImageOffsetY = (this.gridManager.config.singleImageOffsetY || 0) + dy / this.zoom;
-                    this.imageProcessor.recalculateSingleImageMapping(this.gridManager);
-                } else if (imageMode === 'multi' && this.draggedCell) {
-                    // Przesuwanie obrazu w konkretnym heksie
-                    const cell = this.draggedCell;
-                    const imageObj = this.imageProcessor.getImage(cell.imageId);
-                    if (imageObj && cell.cropRegion) {
-                        const hexSize = this.gridManager.config.hexSize;
-                        const orientation = this.gridManager.config.orientation;
-                        const hexDim = HexMath.getHexDimensions(hexSize, orientation);
-
-                        const drawW = hexDim.width * this.zoom;
-                        const drawH = hexDim.height * this.zoom;
-
-                        // Skala przeliczenia ekran -> piksele obrazu
-                        const scaleImgX = cell.cropRegion.w / drawW;
-                        const scaleImgY = cell.cropRegion.h / drawH;
-
-                        // Nowe współrzędne kadru (ruch myszy w prawo -> przesuwamy kadr w lewo na obrazie źródłowym)
-                        const newCropX = cell.cropRegion.x - dx * scaleImgX;
-                        const newCropY = cell.cropRegion.y - dy * scaleImgY;
-
-                        const imgWidth = imageObj.rotatedCanvas ? imageObj.rotatedCanvas.width : imageObj.width;
-                        const imgHeight = imageObj.rotatedCanvas ? imageObj.rotatedCanvas.height : imageObj.height;
-
-                        const minX = 0;
-                        const maxX = imgWidth - cell.cropRegion.w;
-                        const minY = 0;
-                        const maxY = imgHeight - cell.cropRegion.h;
-
-                        cell.cropRegion.x = Math.max(minX, Math.min(maxX, newCropX));
-                        cell.cropRegion.y = Math.max(minY, Math.min(maxY, newCropY));
-                    }
-                } else if (imageMode === 'span' && this.draggedCell) {
-                    // Przesuwanie obrazu w grupie heksów
-                    const cell = this.draggedCell;
-                    const groupId = cell.groupId;
-                    const imageId = cell.imageId;
-                    const imageObj = this.imageProcessor.getImage(imageId);
-                    if (imageObj) {
-                        const groupCells = this.gridManager.getAllCells().filter(c => c.enabled && c.groupId === groupId);
-                        if (groupCells.length > 0) {
-                            const currentShiftX = cell.groupShiftX || 0;
-                            const currentShiftY = cell.groupShiftY || 0;
-
-                            const newShiftX = currentShiftX + dx / this.zoom;
-                            const newShiftY = currentShiftY + dy / this.zoom;
-
-                            const groupZoom = cell.groupZoom || 1.0;
-
-                            this.imageProcessor.recalculateGroupImageMapping(
-                                this.gridManager,
-                                groupCells,
-                                imageId,
-                                groupZoom,
-                                newShiftX,
-                                newShiftY
-                            );
-                        }
-                    }
-                }
-
-                this.scheduleRender();
-                this.canvas.dispatchEvent(new CustomEvent('gridchange'));
+                this.moveImageDrag(e);
             } else {
                 const cell = this.getCellAtClientPoint(e.clientX, e.clientY, this.interactionMode === 'grid');
                 const newKey = cell ? `${cell.q},${cell.r}` : null;
@@ -454,7 +317,8 @@ class WallPlanner {
         });
 
         // Mouseup
-        window.addEventListener('pointerup', () => {
+        window.addEventListener('pointerup', e => {
+            this.selectionEditor?.pointerUp(e);
             if (this.pendingTouch?.mode === 'select' && this.interactionMode === 'grid') {
                 this.selectGridPoint(this.pendingTouch.x, this.pendingTouch.y);
             } else if (this.pendingTouch?.mode === 'group' && this.interactionMode === 'groups') {
@@ -468,12 +332,14 @@ class WallPlanner {
             }
 
             if (this.isDraggingImage) {
-                this.isDraggingImage = false;
+                this.finishImageDrag();
                 this.draggedCell = null;
                 this.canvas.style.cursor = this.interactionMode === 'image' ? 'grab' : 'default';
             }
         });
-        window.addEventListener('pointercancel', () => {
+        window.addEventListener('pointercancel', e => {
+            this.selectionEditor?.pointerUp(e, true);
+            if (this.isDraggingImage) this.finishImageDrag();
             this.pendingTouch = null;
             this.isPanning = false;
             this.isDraggingImage = false;
@@ -538,34 +404,98 @@ class WallPlanner {
             const imageId = e.dataTransfer.getData('text/plain');
             if (!imageId) return;
 
-            const imageObj = this.imageProcessor.getImage(imageId);
-            if (!imageObj) return;
-
             const cell = this.getCellAtClientPoint(e.clientX, e.clientY);
-            if (cell && cell.enabled) {
-                const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-                if (imageMode === 'multi') {
-                    this.imageProcessor.calculateCellCoverCrop(cell, imageObj, this.gridManager);
-                    this.scheduleRender();
-                    this.canvas.dispatchEvent(new CustomEvent('gridchange'));
-                } else if (imageMode === 'span') {
-                    // Automatyczne grupowanie: znajdujemy wszystkie aktywne heksy z tym samym imageId
-                    const existingGroupCells = this.gridManager.getAllCells().filter(c => c.enabled && c.imageId === imageId);
-                    
-                    // Łączymy je z upuszczonym heksem w jedną tablicę
-                    const targetCells = new Set(existingGroupCells);
-                    targetCells.add(cell);
-                    
-                    const targetCellsArray = Array.from(targetCells);
-                    
-                    this.assignGroupToCells(targetCellsArray, imageId);
-                    this.scheduleRender();
-                    this.canvas.dispatchEvent(new CustomEvent('gridchange'));
-                }
-            }
-            
-            this.hoveredCellKey = null;
+            this.selectionEditor?.assignAt(cell, imageId);
         });
+    }
+
+    beginImageDrag(event, cell) {
+        const mode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
+        const grid = this.gridManager;
+        let drag;
+        if (mode === 'single') {
+            const id = this.imageProcessor.activeImageId;
+            if (!id || grid.hasLockedCells(id)) return;
+            drag = { mode, x: grid.config.singleImageOffsetX || 0, y: grid.config.singleImageOffsetY || 0 };
+        } else {
+            if (!cell?.cropRegion || !cell.imageId || cell.locked) return;
+            const images = mode === 'span' && cell.groupId ? grid.getActiveCells().filter(other => other.groupId === cell.groupId) : null;
+            if (images?.some(other => other.locked)) return;
+            drag = images ? { mode, images, x: cell.groupShiftX || 0, y: cell.groupShiftY || 0 } :
+                { mode: 'multi', x: cell.cropRegion.x, y: cell.cropRegion.y };
+        }
+        this.isDraggingImage = true;
+        this.draggedCell = cell;
+        this.cropDrag = { ...drag, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
+        this.canvas.style.cursor = 'grabbing';
+    }
+
+    moveImageDrag(event) {
+        const drag = this.cropDrag;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const dx = (event.clientX - drag.startX) / this.zoom, dy = (event.clientY - drag.startY) / this.zoom;
+        const tolerance = this.selectionEditor?.snap.checked && !event.altKey ? 6 / this.zoom : 0;
+        const grid = this.gridManager;
+        const cell = this.draggedCell;
+        let guidance;
+        let bounds;
+        if (drag.mode === 'single') {
+            guidance = this.imageProcessor.recalculateSingleImageMapping(grid, { x: drag.x + dx, y: drag.y + dy, tolerance });
+            bounds = grid.getBoundingBoxMm();
+        } else if (drag.mode === 'span') {
+            guidance = this.imageProcessor.recalculateGroupImageMapping(grid, drag.images, cell.imageId,
+                cell.groupZoom || 1, drag.x + dx, drag.y + dy, tolerance);
+            bounds = grid.getBoundingBoxOfCells(drag.images);
+        } else {
+            const image = this.imageProcessor.getImage(cell.imageId);
+            if (!image) return;
+            const { width, height } = image.rotatedCanvas ?? image;
+            const nominal = HexMath.getHexDimensions(grid.config.hexSize, grid.config.orientation);
+            const crop = cell.cropRegion;
+            const scaleX = crop.w / nominal.width, scaleY = crop.h / nominal.height;
+            const x = snapAxis(drag.x - dx * scaleX, 0, Math.max(0, width - crop.w), tolerance * scaleX);
+            const y = snapAxis(drag.y - dy * scaleY, 0, Math.max(0, height - crop.h), tolerance * scaleY);
+            crop.x = x.position;
+            crop.y = y.position;
+            guidance = { x: x.guide, y: y.guide };
+            bounds = grid.getBoundingBoxOfCells([cell]);
+        }
+        if (guidance && drag.mode !== 'multi') {
+            guidance = Object.fromEntries(Object.entries(guidance).map(([axis, value]) => [axis, value === undefined ? value : 1 - value]));
+        }
+        this.imageGuides = guidance ? { ...guidance, bounds } : null;
+        this.scheduleRender();
+        this.canvas.dispatchEvent(new CustomEvent('gridchange'));
+    }
+
+    finishImageDrag() {
+        this.isDraggingImage = false;
+        this.cropDrag = null;
+        this.imageGuides = null;
+        this.scheduleRender();
+    }
+
+    drawImageGuides() {
+        if (!this.imageGuides) return;
+        const { bounds, x, y } = this.imageGuides;
+        const a = this.worldToScreen(bounds.minX, bounds.minY);
+        const b = this.worldToScreen(bounds.maxX, bounds.maxY);
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 3]);
+        if (x !== undefined) {
+            const guideX = a.x + (b.x - a.x) * x;
+            ctx.moveTo(guideX, a.y); ctx.lineTo(guideX, b.y);
+        }
+        if (y !== undefined) {
+            const guideY = a.y + (b.y - a.y) * y;
+            ctx.moveTo(a.x, guideY); ctx.lineTo(b.x, guideY);
+        }
+        ctx.stroke();
+        ctx.restore();
     }
 
     /**
@@ -577,6 +507,8 @@ class WallPlanner {
         this.renderTransform = { bbox: this.gridManager.getBoundingBoxMm() };
         try {
             this.renderFrame();
+            this.selectionEditor?.drawOverlay(this.ctx);
+            this.drawImageGuides();
         } finally {
             this.renderTransform = null;
         }
@@ -778,6 +710,23 @@ class WallPlanner {
             ctx.stroke(path);
             ctx.setLineDash([]);
 
+            const chosen = this.interactionMode === 'grid' && this.selectionEditor?.keys.has(key);
+            if (chosen) {
+                ctx.fillStyle = '#38bdf83d';
+                ctx.fill(path);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 3;
+                ctx.stroke(path);
+            }
+            const quality = this.qualityMap?.get(key);
+            if (quality) {
+                ctx.fillStyle = QUALITY_COLORS[quality.level] + '38';
+                ctx.fill(path);
+                ctx.strokeStyle = QUALITY_COLORS[quality.level];
+                ctx.lineWidth = 3;
+                ctx.stroke(path);
+            }
+
             if (highlighted) {
                 ctx.strokeStyle = '#9dc9ee';
                 ctx.lineWidth = 3;
@@ -790,11 +739,17 @@ class WallPlanner {
                 ctx.font = `bold ${Math.max(10, Math.min(14, 12 * this.zoom))}px Inter, sans-serif`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                const textWidth = ctx.measureText(part.label).width;
+                const label = cell.locked ? '🔒 ' + part.label : part.label;
+                const textWidth = ctx.measureText(label).width;
                 ctx.fillStyle = 'rgba(10, 12, 16, 0.7)';
                 ctx.fillRect(x - textWidth / 2 - 4, y - 8, textWidth + 8, 16);
                 ctx.fillStyle = '#9dc9ee';
-                ctx.fillText(part.label, x, y);
+                ctx.fillText(label, x, y);
+            } else if (cell.locked) {
+                ctx.fillStyle = '#facc15';
+                ctx.beginPath();
+                ctx.arc(sumX / vertices.length, sumY / vertices.length, 2.5, 0, Math.PI * 2);
+                ctx.fill();
             }
             ctx.restore();
         }
