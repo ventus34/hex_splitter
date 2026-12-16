@@ -33,6 +33,10 @@ class PreviewRenderer {
         this.wallTextureCanvas = null;
         this.wallTextureSize = '';
         this.initEvents();
+        this.resizeObserver = new ResizeObserver(() => {
+            if (this.canvas.parentElement?.clientWidth) this.resize();
+        });
+        this.resizeObserver.observe(this.canvas.parentElement);
     }
 
     /**
@@ -49,6 +53,8 @@ class PreviewRenderer {
 
     resize() {
         const wrapper = this.canvas.parentElement;
+        if (!wrapper || !wrapper.clientWidth || !wrapper.clientHeight) return;
+        if (this.canvas.width === wrapper.clientWidth && this.canvas.height === wrapper.clientHeight) return;
         this.canvas.width = wrapper.clientWidth;
         this.canvas.height = wrapper.clientHeight;
         this.scheduleRender();

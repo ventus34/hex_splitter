@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
-import { plannerCellPosition } from './helpers/planner.js';
+import { openProjectMenu, plannerCellPosition } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#e22"/></svg>');
@@ -212,6 +212,7 @@ test('same-origin tabs fence edits, transfer ownership, and export one current r
             window.__testDownload = null;
             window.saveAs = (blob, filename) => { window.__testDownload = { blob, filename }; };
         });
+        await openProjectMenu(second);
         await second.locator('#btn-save-project').click();
         await second.waitForFunction(() => Boolean(window.__testDownload));
         const archiveBytes = await second.evaluate(async () => Array.from(new Uint8Array(await window.__testDownload.blob.arrayBuffer())));
@@ -258,6 +259,7 @@ test('takeover waits for image removal continuation before persisting the layout
     try {
         const first = await openApp(context);
         await first.waitForFunction(() => window.canEditProject());
+        await openProjectMenu(first);
         first.once('dialog', dialog => dialog.accept());
         await first.locator('#btn-reset-project').click();
         await waitForAsyncPageCondition(first, async () => {

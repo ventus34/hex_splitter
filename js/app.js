@@ -17,6 +17,7 @@ import SelectionEditor from './selection-editor.js';
 import PrintPlanningController from './print-planning-controller.js';
 import MountTemplate from './mount-template.js';
 import FrameWorkshop from './frame-workshop.js';
+import UIShell from './ui-shell.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
     const gridManager = new GridManager();
@@ -60,10 +61,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         planner, library: imageLibrary, canEdit: canChangeProject, onChange: savePhotoChange
     });
     planner.photoEditor = photoEditor;
+    const uiShell = new UIShell({ planner, preview, imageLibrary });
     const panelController = new PanelController({
         gridManager, planner, exporter,
         onChange: saveProjectState,
-        canEdit: canChangeProject
+        canEdit: canChangeProject,
+        onModeChange: mode => uiShell.syncPlannerMode(mode)
     });
     window.panelController = panelController;
     const gridEditor = new GridEditor({
@@ -202,6 +205,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function refreshGridViews() {
         layoutControls.syncBedWarning(gridManager);
+        uiShell.syncBedWarning(!document.getElementById('bed-warning-message')?.classList.contains('hidden'));
         renderViews();
         printReport.refresh();
     }
@@ -271,6 +275,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const id = button.dataset.tab;
             if (id !== 'tab-planner') photoEditor.close();
             for (const content of tabContents) content.classList.toggle('hidden', content.id !== id);
+            uiShell.setMainTab(id);
             const activeView = canvasViews[id];
             if (activeView) {
                 activeView.resize();
@@ -280,6 +285,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
     }
+    uiShell.setMainTab(getActiveTab());
 
     function zoomBy(factor) {
         const activeView = canvasViews[getActiveTab()];
@@ -323,6 +329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         layoutControls.syncDimensionLabels(gridManager.config);
         Object.assign(preview.options, layoutControls.readPreviewOptions());
         imageLibrary.refresh();
+        uiShell.syncImageModeHint();
         updateStatusText();
         if (!project.canEdit) applyReadOnlyControls();
     }
@@ -369,6 +376,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         gridManager.checkBedSizeFit();
         layoutControls.syncBedWarning(gridManager);
+        uiShell.syncBedWarning(!document.getElementById('bed-warning-message')?.classList.contains('hidden'));
         printPlanning.onChange();
         planner.resize();
         preview.resize();
@@ -378,6 +386,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const sessionDisabledState = new WeakMap();
     const viewOnlyActions = new Set([
         'btn-save-project', 'btn-save-preset', 'btn-zoom-in', 'btn-zoom-out', 'btn-zoom-fit',
+        'btn-preview-zoom-in', 'btn-preview-zoom-out', 'btn-preview-zoom-fit',
+        'btn-toggle-left-panel', 'btn-toggle-right-panel', 'btn-open-export',
         'btn-export-hexes', 'btn-export-frame-stl', 'btn-print-instructions', 'btn-cancel-export', 'chk-quality-overlay',
         'btn-mount-template', 'btn-mount-template-print', 'mount-template-paper', 'mount-template-first',
         'mount-template-last', 'btn-frame-workshop',
@@ -387,9 +397,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     ]);
     function isViewOnlyControl(element) {
         return element.id === 'select-lang' || element.id === 'btn-take-over-project' ||
-            element.hasAttribute('data-close') || element.classList.contains('tab-btn') ||
-            element.classList.contains('print-jump') || viewOnlyActions.has(element.id) ||
-            element.id.startsWith('btn-export-');
+            element.hasAttribute('data-close') || element.hasAttribute('data-inspector-tab') ||
+            element.classList.contains('tab-btn') || element.classList.contains('print-jump') ||
+            viewOnlyActions.has(element.id) || element.id.startsWith('btn-export-');
     }
 
     function applyReadOnlyControls() {
@@ -478,6 +488,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.addEventListener('languagechange', () => {
         imageLibrary.refresh();
+        uiShell.syncImageModeHint();
         updateStatusText();
         layoutControls.syncDimensionLabels(gridManager.config);
         project.refreshStatus();

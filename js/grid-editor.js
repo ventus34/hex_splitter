@@ -456,12 +456,12 @@ export default class GridEditor {
         const outline = points(full);
         ctx.clearRect(0, 0, width, height);
         trace(outline);
-        ctx.strokeStyle = '#8b9bb5';
+        ctx.strokeStyle = '#6b7280';
         ctx.setLineDash([3, 2]);
         ctx.stroke();
         ctx.setLineDash([]);
         if (splitParts?.length) {
-            const fills = ['#80b9e8', '#5ec2a6'];
+            const fills = ['#58a6ff', '#34d399'];
             splitParts.forEach((part, idx) => {
                 const poly = points(part.vertices);
                 trace(poly);
@@ -469,7 +469,7 @@ export default class GridEditor {
                 ctx.fill();
                 const cx = poly.reduce((sum, [px]) => sum + px / poly.length, 0);
                 const cy = poly.reduce((sum, [, py]) => sum + py / poly.length, 0);
-                ctx.fillStyle = '#0f141d';
+                ctx.fillStyle = '#081422';
                 ctx.font = 'bold 11px sans-serif';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
@@ -477,10 +477,10 @@ export default class GridEditor {
             });
         } else if (vertices.length) {
             trace(points(vertices));
-            ctx.fillStyle = '#80b9e8';
+            ctx.fillStyle = '#58a6ff';
             ctx.fill();
         }
-        ctx.fillStyle = '#e0e8f3';
+        ctx.fillStyle = '#e5e7eb';
         ctx.font = '10px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';

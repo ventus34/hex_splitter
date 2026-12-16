@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
-import { openPhotoTools, setPhotoValue } from './helpers/planner.js';
+import { openInspectorTab, openPhotoTools, openProjectMenu, setPhotoValue } from './helpers/planner.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,6 +88,11 @@ async function captureDownloads() {
 }
 
 async function downloadBytes(buttonSelector, index = 0) {
+  if (buttonSelector === '#btn-save-project' || buttonSelector === '#btn-save-preset') {
+    await openProjectMenu(page);
+  } else if (buttonSelector.startsWith('#btn-export-')) {
+    await openInspectorTab(page, 'export');
+  }
   await page.locator(buttonSelector).click();
   await page.waitForFunction(i => window.__downloads?.length > i, index);
   return page.evaluate(async i => {
@@ -257,6 +262,7 @@ test('image and frame downloads contain the expected archive entries', async () 
   await setNumber('#grid-rows', 1);
   await page.locator('#btn-create-grid').click();
   await page.waitForFunction(() => window.gridManager.getActiveCells().length === 1 && window.gridManager.getActiveCells()[0].imageId);
+  await openInspectorTab(page, 'export');
   await page.locator('#export-dpi').selectOption('original');
   await captureDownloads();
 

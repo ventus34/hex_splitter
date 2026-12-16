@@ -8,12 +8,13 @@ const keyOf = cell => `${cell.q},${cell.r}`;
 
 /** Owns the temporary selection and controls for persistent PNG panel groups. */
 export default class PanelController {
-    constructor({ gridManager, planner, onChange, canEdit, exporter }) {
+    constructor({ gridManager, planner, onChange, canEdit, exporter, onModeChange }) {
         this.grid = gridManager;
         this.planner = planner;
         this.onChange = onChange;
         this.canEdit = canEdit;
         this.exporter = exporter;
+        this.onModeChange = onModeChange;
         this.selected = new Set();
         this.editingId = null;
         this.messageKey = null;
@@ -74,6 +75,7 @@ export default class PanelController {
             const status = document.getElementById('canvas-status-text');
             if (status) status.textContent = i18n.t('status_groups_mode');
         }
+        this.onModeChange?.(mode);
         this.planner.scheduleRender();
     }
 

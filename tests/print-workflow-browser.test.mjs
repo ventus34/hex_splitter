@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { chromium, devices } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
+import { openInspectorTab, openProjectMenu } from './helpers/planner.js';
 
 let server, browser, url;
 
@@ -62,6 +63,10 @@ async function upload(page) {
 }
 
 async function save(page, selector) {
+    if (selector === '#btn-save-project') await openProjectMenu(page);
+    else if (selector.startsWith('#btn-export-') && !selector.includes('coupons') && !selector.includes('accessories')) {
+        await openInspectorTab(page, 'export');
+    }
     const promised = page.waitForEvent('download');
     await page.locator(selector).click();
     const download = await promised;
@@ -75,6 +80,7 @@ test('print report updates resolution and panel fit and uses the same frame IDs 
     await clickTile(page, 0, 0);
     await clickTile(page, 0, 1);
     await page.locator('#btn-panel-save').click();
+    await openInspectorTab(page, 'export');
     await page.locator('#print-report > summary').click();
     await page.getByText('200 × 346.41 mm · Exceeds print bed', { exact: false }).waitFor();
     await page.locator('#print-panel-fit button').first().click();
@@ -83,6 +89,7 @@ test('print report updates resolution and panel fit and uses the same frame IDs 
     await clickTile(page, 0, 0);
     await page.locator('#chk-quality-overlay').check();
     await page.waitForFunction(() => /124\.7/.test(document.getElementById('quality-selection').textContent));
+    await openInspectorTab(page, 'export');
     assert.match(await page.locator('#print-wall-size').textContent(), /660.21 × 615.56/);
     await page.locator('#bed-size-y').fill('400');
     await page.locator('#bed-size-y').press('Tab');
@@ -266,6 +273,7 @@ test('wall proposal, editable printer groups and the browser PDF keep their fina
     assert.equal(await page.locator('#hex-size').inputValue(), '100');
     await page.locator('#fit-wall-options button').first().click();
     assert.ok(Number(await page.locator('#hex-size').inputValue()) < 100);
+    await openInspectorTab(page, 'panels');
     await page.locator('#panel-groups-section summary').click();
     await page.locator('#btn-auto-panel').click();
     await page.locator('.auto-panel-row').first().waitFor();
@@ -305,6 +313,7 @@ test('wall proposal, editable printer groups and the browser PDF keep their fina
 
 test('underside preview uses the same engraved frame model as 3MF and can export samples and accessories', async t => {
     const page = await open(t);
+    await openInspectorTab(page, 'frames');
     await page.locator('#frame-type').selectOption('backing');
     await page.locator('details:has(#frame-solid-options) > summary').click();
     await page.locator('#frame-engrave').check();
@@ -357,6 +366,7 @@ test('cancelling an active grouped STL export aborts the destination before it c
             })
         });
     });
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-frame-grouped').click();
     await page.waitForFunction(() => window.archive.writes > 0);
     await page.locator('#btn-cancel-export').click();

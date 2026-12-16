@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
-import { openPhotoTools, plannerCellPosition, setPhotoValue } from './helpers/planner.js';
+import { openPhotoTools, openProjectMenu, plannerCellPosition, setPhotoValue } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const svg = Buffer.from(
@@ -357,6 +357,7 @@ test('clearing an empty project starts a fresh history', async () => {
     page.once('dialog', dialog => dialog.accept());
     await page.locator('#btn-create-grid').click();
     await setHistoryButtonsState(true, false);
+    await openProjectMenu(page);
     page.once('dialog', dialog => dialog.accept());
     await page.locator('#btn-reset-project').click();
     await page.waitForFunction(() => window.gridManager.config.columns === 4);

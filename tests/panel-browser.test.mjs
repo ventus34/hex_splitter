@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
+import { openInspectorTab, openProjectMenu } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixture = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="180"><rect width="120" height="90" fill="red"/><rect y="90" width="120" height="90" fill="blue"/></svg>');
@@ -214,6 +215,7 @@ test('group editing, undo/redo, span mode and removing a member preserve correct
     await page.locator('#btn-undo').click();
     await page.waitForFunction(() => window.gridManager.panelExport.groups[0]?.cells.length === 3);
     assert.equal(await page.evaluate(() => window.gridManager.getAllCells().find(cell => cell.label === 'A2').enabled), true);
+    await openInspectorTab(page, 'panels');
     await page.locator('.panel-group-row [data-action="delete"]').click();
     await page.waitForFunction(() => window.gridManager.panelExport.groups.length === 0);
     await page.locator('#btn-undo').click();
@@ -225,15 +227,19 @@ test('exported PNG ZIP and project archive preserve groups, independent gap, and
     await setNumber('#grid-rows', 2);
     await page.locator('#btn-create-grid').click();
     await setNumber('#hex-size', 20);
+    await openInspectorTab(page, 'export');
     await page.locator('#export-dpi').selectOption('72');
     assert.equal(await page.locator('#btn-export-groups').isDisabled(), true);
     await makeGroup(['A1', 'A2']);
+    await openInspectorTab(page, 'export');
     assert.equal(await page.locator('#btn-export-groups').isDisabled(), true);
     await page.locator('#file-input').setInputFiles({ name: 'panel.svg', mimeType: 'image/svg+xml', buffer: fixture });
     await page.waitForFunction(() => window.gridManager.getActiveCells().length === 2 && window.gridManager.getActiveCells().every(cell => cell.imageId));
     assert.equal(await page.locator('#btn-export-groups').isDisabled(), false);
+    await openInspectorTab(page, 'panels');
     await setNumber('#panel-gap-mm', 1.25);
     await page.waitForFunction(() => window.gridManager.panelExport.gapMm === 1.25);
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-groups').click();
     const pngZip = await download(0);
     assert.equal(pngZip.filename, 'hexsplitter_panels.zip');
@@ -246,6 +252,7 @@ test('exported PNG ZIP and project archive preserve groups, independent gap, and
     assert.equal(png.readUInt32BE(20), Math.round((2 * Math.sqrt(3) * 20 + 1.25) * 72 / 25.4));
     assert.equal(png[25], 6, 'PNG must retain an alpha channel');
 
+    await openProjectMenu(page);
     await page.locator('#btn-save-project').click();
     const saved = await download(1);
     const projectZip = await JSZip.loadAsync(saved.bytes);
@@ -255,6 +262,7 @@ test('exported PNG ZIP and project archive preserve groups, independent gap, and
     await page.reload({ waitUntil: 'domcontentloaded' });
     await ready();
     assert.deepEqual(await page.evaluate(() => window.gridManager.panelExport), manifest.layout.panelExport);
+    await openInspectorTab(page, 'panels');
     await page.locator('.panel-group-row [data-action="delete"]').click();
     await page.waitForFunction(() => window.gridManager.panelExport.groups.length === 0);
     await importProject('panel.hexproj', saved.bytes);

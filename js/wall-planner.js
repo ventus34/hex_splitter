@@ -522,12 +522,12 @@ class WallPlanner {
                 ctx.lineTo(point.x, point.y);
             }
             ctx.closePath();
-            ctx.fillStyle = 'rgba(128, 185, 232, 0.12)';
+            ctx.fillStyle = 'rgba(88, 166, 255, 0.08)';
             ctx.fill();
-            ctx.strokeStyle = '#80b9e8';
+            ctx.strokeStyle = 'rgba(88, 166, 255, 0.5)';
             ctx.setLineDash([5, 4]);
             ctx.stroke();
-            ctx.fillStyle = '#b9d9f3';
+            ctx.fillStyle = '#93c5fd';
             ctx.font = 'bold 14px sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -588,16 +588,16 @@ class WallPlanner {
                 else ctx.drawImage(source, drawX, drawY, width, height);
                 ctx.restore();
             } else {
-                ctx.fillStyle = 'rgba(128, 185, 232, 0.08)';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
                 ctx.fill(path);
             }
 
-            ctx.strokeStyle = 'rgba(128, 185, 232, 0.4)';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
             ctx.lineWidth = 1.5;
             if (cell.exceedsBedSize) {
-                ctx.fillStyle = 'rgba(255, 23, 68, 0.12)';
+                ctx.fillStyle = 'rgba(244, 63, 94, 0.14)';
                 ctx.fill(path);
-                ctx.strokeStyle = '#ff1744';
+                ctx.strokeStyle = '#f43f5e';
                 ctx.lineWidth = 2.5;
                 ctx.setLineDash([4, 4]);
             }
@@ -622,22 +622,32 @@ class WallPlanner {
             }
 
             if (highlighted) {
-                ctx.strokeStyle = '#9dc9ee';
-                ctx.lineWidth = 3;
+                ctx.strokeStyle = '#58a6ff';
+                ctx.lineWidth = 2.5;
                 ctx.stroke(path);
             }
 
             if (nominal.width * this.zoom >= 18) {
                 const x = sumX / vertices.length;
                 const y = sumY / vertices.length;
-                ctx.font = `bold ${Math.max(10, Math.min(14, 12 * this.zoom))}px Inter, sans-serif`;
+                ctx.font = `600 ${Math.max(10, Math.min(13, 11.5 * this.zoom))}px Inter, sans-serif`;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
                 const label = cell.locked ? '🔒 ' + part.label : part.label;
                 const textWidth = ctx.measureText(label).width;
-                ctx.fillStyle = 'rgba(10, 12, 16, 0.7)';
-                ctx.fillRect(x - textWidth / 2 - 4, y - 8, textWidth + 8, 16);
-                ctx.fillStyle = '#9dc9ee';
+                const pillX = x - textWidth / 2 - 5;
+                const pillY = y - 9;
+                const pillW = textWidth + 10;
+                const pillH = 18;
+                ctx.fillStyle = 'rgba(13, 14, 17, 0.78)';
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                if (typeof ctx.roundRect === 'function') ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+                else ctx.rect(pillX, pillY, pillW, pillH);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#e5e7eb';
                 ctx.fillText(label, x, y);
             } else if (cell.locked) {
                 ctx.fillStyle = '#facc15';
@@ -687,26 +697,18 @@ class WallPlanner {
      */
     drawBackgroundGrid() {
         this.ctx.save();
-        this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
-        this.ctx.lineWidth = 1;
+        this.ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
 
-        const size = 50;
+        const size = 28;
         const width = this.canvas.width;
         const height = this.canvas.height;
+        const startX = ((this.panX % size) + size) % size;
+        const startY = ((this.panY % size) + size) % size;
 
-        // Prosta siatka kwadratowa jako tło tablicy
-        for (let x = this.panX % size; x < width; x += size) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(x, 0);
-            this.ctx.lineTo(x, height);
-            this.ctx.stroke();
-        }
-
-        for (let y = this.panY % size; y < height; y += size) {
-            this.ctx.beginPath();
-            this.ctx.moveTo(0, y);
-            this.ctx.lineTo(width, y);
-            this.ctx.stroke();
+        for (let x = startX; x < width; x += size) {
+            for (let y = startY; y < height; y += size) {
+                this.ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+            }
         }
 
         this.ctx.restore();

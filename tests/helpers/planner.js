@@ -20,3 +20,14 @@ export async function setPhotoValue(page, field, value) {
     await input.fill(String(value));
     await input.press('Enter');
 }
+
+export async function openProjectMenu(page) {
+    const menu = page.locator('#project-menu');
+    if (!(await menu.evaluate(node => node.open))) {
+        await menu.locator('> summary').click();
+    }
+}
+
+export async function openInspectorTab(page, tab) {
+    await page.locator(`[data-inspector-tab="${tab}"]`).click();
+}

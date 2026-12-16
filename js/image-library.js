@@ -100,6 +100,11 @@ export default class ImageLibrary {
             emptyMessage?.remove();
         }
 
+        const countBadge = document.getElementById('image-count-badge');
+        if (countBadge) {
+            countBadge.textContent = String(images.length);
+            countBadge.hidden = images.length === 0;
+        }
         this.mainSelect.replaceChildren(new Option(i18n.t('select_image_placeholder'), ''));
         for (const { id, name } of images) this.mainSelect.add(new Option(name, id));
         if (!this.processor.getImage(this.processor.activeImageId)) {

@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
-import { openPhotoTools, setPhotoValue } from './helpers/planner.js';
+import { openInspectorTab, openPhotoTools, openProjectMenu, setPhotoValue } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureSvg = Buffer.from(
@@ -306,6 +306,7 @@ test('PNG ZIP streams to the picked file before generating the next cell and val
     await installPicker();
     await captureGenerationOrder();
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await waitForExportEnd();
 
@@ -339,6 +340,7 @@ test('slow file writes apply backpressure before the following cell is generated
     await captureGenerationOrder();
     await page.evaluate(() => { window.__streamControls.delayMs = 100; });
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await waitForExportEnd();
     const result = await getStreamResult();
@@ -362,6 +364,7 @@ test('frame STL ZIPs stream as valid CRC-checked archives', async () => {
     await page.waitForFunction(() => window.gridManager.config.columns === 1 && window.gridManager.config.rows === 1);
     await installPicker();
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-frame-stl').click();
     await waitForExportEnd();
     let result = await getStreamResult();
@@ -381,6 +384,7 @@ test('cancel and disk write failure abort without committing, then a retry succe
     await installPicker();
     await page.evaluate(() => { window.__streamControls.delayMs = 120; });
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await page.waitForFunction(() => window.__streamTrace.some(event => event.type === 'write-start'));
     await page.locator('#btn-cancel-export').click();
@@ -425,6 +429,7 @@ test('cancelled picker is silent and leaves the next save usable', async () => {
     await installPicker();
     await page.evaluate(() => { window.__streamControls.cancelPicker = true; });
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await page.waitForTimeout(100);
     assert.equal(dialogs.length, 0, 'user cancellation should not show an export failure alert');
@@ -448,6 +453,7 @@ test('unsupported picker keeps the Blob download fallback', async () => {
     await prepareImageGrid(1, 1);
     await page.evaluate(() => { delete window.showSaveFilePicker; });
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await page.waitForFunction(() => window.__downloads.length === 1);
     await waitForExportEnd();
@@ -468,6 +474,7 @@ test('real OPFS file handle commits a valid ZIP and preserves the old file on ca
     await prepareImageGrid(1, 1);
     await installOpfsPicker();
 
+    await openInspectorTab(page, 'export');
     await page.locator('#btn-export-hexes').click();
     await page.waitForFunction(async () => (await window.__opfsHandle.getFile()).size > 22, undefined, { timeout: 10000 });
     await waitForExportEnd();
@@ -517,6 +524,7 @@ test('project save can be cancelled while its database snapshot is pending', asy
             return original();
         };
     });
+    await openProjectMenu(page);
     await page.locator('#btn-save-project').click();
     await page.waitForFunction(() => window.__projectSnapshotStarted);
     await page.locator('#btn-cancel-export').click();
@@ -536,6 +544,7 @@ test('streamed .hexproj reimports with its image and transforms intact', async (
     await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 90);
     await installPicker();
 
+    await openProjectMenu(page);
     await page.locator('#btn-save-project').click();
     await page.waitForFunction(() => window.__streamTrace.some(event => event.type === 'close'));
     let result = await getStreamResult();
@@ -567,6 +576,7 @@ test('streamed .hexproj reimports with its image and transforms intact', async (
         window.saveAs = (blob, filename) => window.__downloads.push({ blob, filename });
     });
     await installPicker();
+    await openProjectMenu(page);
     await page.locator('#btn-save-project').click();
     await page.waitForFunction(() => window.__streamTrace.some(event => event.type === 'close'), undefined, { timeout: 10000 }).catch(async error => {
         const state = await page.evaluate(() => ({
