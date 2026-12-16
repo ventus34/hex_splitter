@@ -235,6 +235,7 @@ class WallPlanner {
         this.canvas.addEventListener('pointerdown', e => {
             if (!e.isPrimary || this.photoEditor?.drag) return;
             this.photoEditor?.finishInput();
+            if (this.photoEditor?.beginHandleDrag(e)) return;
             if (this.selectionEditor?.pointerDown(e)) {
                 this.photoEditor?.close();
                 return;
@@ -309,7 +310,8 @@ class WallPlanner {
                 const target = this.photoEditor?.target();
                 const canGrab = target && this.photoEditor.canMove(target) &&
                     (cell === target.cell || (!cell && this.interactionMode === 'image' && this.photoEditor.hitsPreview(e.clientX, e.clientY)));
-                this.canvas.style.cursor = canGrab ? 'grab' : '';
+                const handleCursor = this.photoEditor?.getCursorAt(e.clientX, e.clientY);
+                this.canvas.style.cursor = handleCursor || (canGrab ? 'grab' : '');
 
                 if (this.hoveredCellKey !== newKey) {
                     this.hoveredCellKey = newKey;
@@ -463,6 +465,7 @@ class WallPlanner {
         this.drawCornerSeams();
         if (this.interactionMode === 'grid') this.drawNeighbors();
         this.panelController?.drawOverlay(this.ctx);
+        this.photoEditor?.drawHandles(this.ctx, nominal, photo);
     }
 
     drawCornerSeams() {
@@ -584,7 +587,15 @@ class WallPlanner {
                 ctx.save();
                 ctx.clip(path);
                 if (photo && !inPhoto) ctx.globalAlpha = 0.58;
-                if (crop) ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, drawX, drawY, width, height);
+                if (photo?.liveRotation && inPhoto) {
+                    const { img, angleRad, rotW, rotH } = photo.liveRotation;
+                    const c = crop ?? { x: 0, y: 0, w: rotW, h: rotH };
+                    const scaleX = width / c.w;
+                    const scaleY = height / c.h;
+                    ctx.translate(drawX + (rotW / 2 - c.x) * scaleX, drawY + (rotH / 2 - c.y) * scaleY);
+                    ctx.rotate(angleRad);
+                    ctx.drawImage(img.imgElement, -(img.width * scaleX) / 2, -(img.height * scaleY) / 2, img.width * scaleX, img.height * scaleY);
+                } else if (crop) ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, drawX, drawY, width, height);
                 else ctx.drawImage(source, drawX, drawY, width, height);
                 ctx.restore();
             } else {
