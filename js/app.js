@@ -4,6 +4,7 @@ import GridManager from './grid-manager.js';
 import ImageProcessor from './image-processor.js';
 import ImageLibrary from './image-library.js';
 import WallPlanner from './wall-planner.js';
+import PlannerPhotoEditor from './planner-photo-editor.js';
 import PreviewRenderer from './preview-renderer.js';
 import ExportManager from './export-manager.js';
 import { i18n } from './i18n.js';
@@ -41,19 +42,24 @@ document.addEventListener('DOMContentLoaded', async () => {
     let project;
     const canChangeProject = () => project?.canChange ?? false;
     const saveProjectState = () => project.save();
+    function savePhotoChange() {
+        renderViews();
+        saveProjectState();
+    }
 
     const imageLibrary = new ImageLibrary({
         grid: gridManager,
         imageProcessor,
         canEdit: canChangeProject,
         runEdit: operation => project.runEdit(operation),
-        onChange: () => {
-            renderViews();
-            saveProjectState();
-        },
-        onModeChange: updateStatusText,
+        onChange: savePhotoChange,
+        onModeChange: () => { photoEditor.close(); updateStatusText(); },
         onCardAdded: applyReadOnlyControls
     });
+    const photoEditor = new PlannerPhotoEditor({
+        planner, library: imageLibrary, canEdit: canChangeProject, onChange: savePhotoChange
+    });
+    planner.photoEditor = photoEditor;
     const panelController = new PanelController({
         gridManager, planner, exporter,
         onChange: saveProjectState,
@@ -140,12 +146,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     function readConfig() {
-        return layoutControls.readConfig(gridManager.config, imageLibrary.mainScale);
+        return layoutControls.readConfig(gridManager.config);
     }
 
     function buildProjectLayout() {
         return layoutControls.capture(gridManager, {
-            mainScale: imageLibrary.mainScale,
             imageMode: imageLibrary.mode,
             activeImageId: imageProcessor.activeImageId
         });
@@ -264,6 +269,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         button.addEventListener('click', () => {
             for (const tab of tabButtons) tab.classList.toggle('active', tab === button);
             const id = button.dataset.tab;
+            if (id !== 'tab-planner') photoEditor.close();
             for (const content of tabContents) content.classList.toggle('hidden', content.id !== id);
             const activeView = canvasViews[id];
             if (activeView) {
@@ -290,13 +296,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     for (const mode of ['grid', 'image', 'groups']) {
         document.getElementById(`btn-mode-${mode}`).addEventListener('click', updateStatusText);
     }
-
-    document.getElementById('planner-canvas').addEventListener('gridchange', () => {
-        preview.scheduleRender();
-        gridEditor.refresh();
-        panelController.refresh();
-        saveProjectState();
-    });
 
     function resetProjectLayout() {
         gridManager.panelExport = defaultPanelExport();
@@ -329,10 +328,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function applyProjectLayout(layout) {
+        photoEditor.close();
         applyLayoutFields(layout);
         gridManager.config.singleImageOffsetX = layout.grid?.singleImageOffsetX ?? 0;
         gridManager.config.singleImageOffsetY = layout.grid?.singleImageOffsetY ?? 0;
-        imageLibrary.setMainScale(layout.grid?.singleImageScale ?? 1);
+        gridManager.config.singleImageScale = layout.grid?.singleImageScale ?? 1;
         imageProcessor.activeImageId = imageProcessor.getImage(layout.activeImageId) ? layout.activeImageId : null;
         gridManager.config = { ...gridManager.config, ...readConfig(),
             columns: layout.grid.columns, rows: layout.grid.rows, topology: 'explicit', halfHexes: false };
@@ -350,8 +350,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         gridEditor.setSelection(null);
         selection.clear();
         syncProjectUI();
-        planner.finishImageDrag();
-        planner.draggedCell = null;
         refreshGridViews();
         guide.invalidate();
         printPlanning.onChange();
@@ -396,6 +394,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     function applyReadOnlyControls() {
         const readOnly = !project.canEdit;
+        if (readOnly) photoEditor.close();
         document.querySelectorAll('button, input, select, textarea').forEach(element => {
             const protectedExport = project.autosaveProtected && ['btn-save-project', 'btn-save-preset'].includes(element.id);
             const recoveryImport = project.autosaveProtected && project.canImport &&
@@ -464,8 +463,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             syncUI: syncProjectUI,
             prepareSave,
             centerViews,
-            onStatusChange: renderProjectSessionStatus,
-            shouldGroupDrag: () => planner.interactionMode === 'image'
+            onStatusChange: renderProjectSessionStatus
         }
     });
     window.projectSession = project.session;
@@ -483,6 +481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         updateStatusText();
         layoutControls.syncDimensionLabels(gridManager.config);
         project.refreshStatus();
+        planner.scheduleRender();
         if (getActiveTab() === 'tab-instructions') guide.invalidate();
     });
 

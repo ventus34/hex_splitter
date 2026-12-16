@@ -58,7 +58,7 @@ export default class ProjectController {
             capture: () => this.#captureHistory(),
             apply: snapshot => this.#restoreHistory(snapshot),
             canEdit: () => this.canChange,
-            shouldGroupDrag: editor.shouldGroupDrag,
+            waitForEdits: () => this.#waitForEdits(),
             onError: error => {
                 console.error('Undo/redo failed:', error);
                 alert(i18n.t('history_restore_failed'));

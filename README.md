@@ -22,7 +22,7 @@ Open **http://127.0.0.1:8080**. Set a different port with `PORT=8081 npm start`.
 ## From photo to wall
 
 1. **Build your layout.** Set the rows, columns, tile size, gap, and flat-top or pointy-top orientation. Click **Create grid** to apply the row and column count. Select a tile to add neighbors, remove it, or open **Shape** to make a half hex or cut it from multiple sides.
-2. **Add your artwork.** Drop photos into the **Image Library**. Use one image across the whole wall, assign separate images to individual tiles, or span a single image across a selection. Rotate, zoom, or reposition the artwork to adjust the crop.
+2. **Add your artwork.** Drop photos into the **Image Library**. Use one image across the whole wall, assign separate images to individual tiles, or span a single image across a selection. Click a tile with artwork to reveal the full photo and rotate, zoom, or reposition it on the board.
 3. **Check the fit.** Open **Wall Preview** to see the artwork with optional frames, gaps, tile labels, and a ruler. Open **Print check** for production dimensions, image resolution, missing artwork and print-bed results for tiles, frames and PNG panels.
 4. **Export and assemble.** Download the artwork and any frame files, then use the **Assembly Guide** to match each piece to its tile code and position.
 
@@ -43,7 +43,7 @@ Choose **Mounting template 1:1** for full-size outlines on A4 or A3. Each sheet 
 - Use **Select multiple** to tap tiles or drag a selection box. Shift extends the selection. Ctrl or Cmd toggles individual tiles. On the keyboard, use the arrows to move and Space to toggle tiles in multi-select mode. Escape clears the selection.
 - Open **Edit selection** to lock tiles, apply the current shape draft, copy or remove tiles, or assign a photo. Copying gives complete shared crops, seams and PNG groups their own copies. A partial selection keeps its individual crops and omits the incomplete groups and seams. Locked tiles retain their position, shape and crop. Unlock them before changing the geometry of the whole wall or editing a shared photo that affects them. When adding a tile would extend the wall beyond its photo, the planner refits the unlocked tiles.
 - Choose a photo and **Assign by clicking** to assign it without dragging. In single-image mode this selects the wall photo. In the other modes you can tap tiles or auto-fill them in row order, using the order in the image library. Use **Skip tile artwork** to mark a tile that should still appear in the assembly guide and frame export. In single-image mode, select omitted tiles and use **Restore artwork** to put the wall photo back.
-- When moving a photo, **Crop guides** snap to the center or an edge. Hold Alt to pause snapping, or turn the guides off.
+- Drag the photo or its **Move** control to adjust the crop of the selected tile, its group, or the whole wall, depending on the assignment mode. With **Move** focused, use the arrow keys to nudge the photo. Rotation and zoom apply to every use of the same image. **Crop guides** snap a drag to the center or an edge. Hold Alt to pause snapping, or turn the guides off.
 - **Fit to the wall** finds a tile size for the current layout or suggests new layouts for a target tile count. It accounts for the wall margins, frame outlines and active print-bed checks. Half tiles scale with the layout while custom cuts, splits and corner seams keep their recorded millimeter measurements.
 
 ## Export options
@@ -78,7 +78,7 @@ Backing plates and sleeves support magnet recesses, through holes for fasteners 
 | **Save Project** (`.hexproj`) | A portable backup with the layout, crops, settings, and original images. |
 | **Save preset** (`.hexpreset`) | The layout, tile shapes, PNG groups, and settings. Loading a preset keeps your current image library. |
 
-Use the arrow keys to select a tile, **Tab** to reach its controls, and **Delete** to open removal confirmation. On touchscreens, tap to select a tile and drag to pan. Use **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo or redo up to 100 states in the current editing session. Loading a full project, resetting the project, or adding or removing library images starts a new undo history. One browser tab can edit the project at a time.
+Use the arrow keys to select a tile, **Enter** to open its photo controls, **Tab** to reach them, and **Delete** in Grid mode to open removal confirmation. On touchscreens, tap to select a tile or drag from an empty area of the board to pan. Use **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** to undo or redo up to 100 states in the current editing session. Loading a full project, resetting the project, or adding or removing library images starts a new undo history. One browser tab can edit the project at a time.
 
 <details>
 <summary>Project and export limits</summary>

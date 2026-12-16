@@ -84,7 +84,7 @@ export default class LayoutControls {
             );
         }
         this.geometryWarning = root.getElementById('grid-geometry-warning');
-        for (const input of root.querySelectorAll('input[type="number"]')) {
+        for (const input of root.querySelectorAll('input[type="number"]:not(#planner-photo-tools input)')) {
             input.addEventListener('change', () => {
                 input.value = String(readNumber(input));
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -115,7 +115,7 @@ export default class LayoutControls {
         return { columns: readNumber(columns), rows: readNumber(rows) };
     }
 
-    readConfig(current, singleImageScale) {
+    readConfig(current) {
         const { grid, bed, frame } = this.inputs;
         return {
             columns: current.columns,
@@ -143,7 +143,7 @@ export default class LayoutControls {
             },
             singleImageOffsetX: parseBoundedNumber(current.singleImageOffsetX, 0, -100_000, 100_000),
             singleImageOffsetY: parseBoundedNumber(current.singleImageOffsetY, 0, -100_000, 100_000),
-            singleImageScale
+            singleImageScale: parseBoundedNumber(current.singleImageScale, 1, 0.2, 5)
         };
     }
 
@@ -155,8 +155,8 @@ export default class LayoutControls {
         };
     }
 
-    capture(gridManager, { mainScale, imageMode, activeImageId }) {
-        const config = this.readConfig(gridManager.config, mainScale);
+    capture(gridManager, { imageMode, activeImageId }) {
+        const config = this.readConfig(gridManager.config);
         const { hexSize, orientation, stagger, gap } = gridManager.config;
         const { frame } = this.inputs;
         return {

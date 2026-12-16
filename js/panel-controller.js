@@ -63,6 +63,7 @@ export default class PanelController {
 
     setMode(mode) {
         if (!this.modeButtons[mode] || (mode === 'groups' && !this.canEdit())) return;
+        if (mode === 'groups') this.planner.photoEditor?.close();
         this.planner.interactionMode = mode;
         this.planner.gridEditor?.refresh();
         for (const [name, button] of Object.entries(this.modeButtons)) {

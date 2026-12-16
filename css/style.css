@@ -257,6 +257,83 @@ body {
     touch-action: none;
 }
 
+.planner-photo-tools:not([hidden]) {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    max-width: calc(100% - 16px);
+    padding: 5px;
+    border: 1px solid var(--border-focus);
+    border-radius: var(--radius-md);
+    background: #171c27f5;
+    box-shadow: 0 4px 18px #0007;
+    pointer-events: none;
+}
+
+.planner-photo-tools :is(button, label) {
+    pointer-events: auto;
+}
+
+.planner-photo-tools .btn {
+    height: 36px;
+}
+
+.planner-photo-tools .btn-icon {
+    width: 34px;
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+#planner-photo-move:not(:disabled) {
+    cursor: grab;
+    touch-action: none;
+}
+
+.planner-photo-tools.dragging #planner-photo-move {
+    cursor: grabbing;
+}
+
+.photo-tool-symbol {
+    color: var(--accent-1);
+    font-size: 1rem;
+}
+
+.photo-stepper {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.photo-value {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0 4px;
+    font-variant-numeric: tabular-nums;
+}
+
+.photo-tool-message {
+    flex: 0 0 100%;
+    padding: 2px 6px 3px;
+    color: #ffe0a6;
+    font-size: 0.75rem;
+}
+
+@media (pointer: coarse) {
+    .planner-photo-tools .btn {
+        height: 40px;
+    }
+
+    .planner-photo-tools .btn-icon {
+        width: 38px;
+    }
+}
+
 .visually-hidden {
     position: absolute;
     width: 1px;
@@ -676,79 +753,25 @@ body {
     display: block;
 }
 
-.image-item-control {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: 100%;
-    margin-top: 6px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-}
-
-.image-item-control-row-container {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    width: 100%;
-}
-
-.image-item-control-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-}
-
-.image-item-control-header .control-label {
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--text-secondary);
-}
-
-.form-group-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    margin-bottom: 6px;
-}
-
-.form-group-header label {
-    margin-bottom: 0 !important;
-}
-
-.input-sync-container {
-    display: flex;
-    align-items: center;
-    background-color: var(--bg-primary);
+.control-number-input {
+    appearance: textfield;
+    background: var(--bg-primary);
     border: 1px solid var(--border);
     border-radius: 4px;
-    padding: 2px 6px;
-    height: 24px;
-}
-
-.control-number-input {
-    background: transparent;
-    border: none;
     color: var(--text-primary);
     font-family: var(--font-sans);
     font-size: 0.75rem;
     font-weight: 600;
-    width: 32px;
-    text-align: right;
-    padding: 0;
-    outline: none;
+    width: 34px;
+    height: 28px;
+    text-align: center;
+    padding: 0 2px;
 }
 
 .control-number-input::-webkit-outer-spin-button,
 .control-number-input::-webkit-inner-spin-button {
     -webkit-appearance: none;
     margin: 0;
-}
-
-.control-number-input {
-    -moz-appearance: textfield;
 }
 
 .unit-suffix {

@@ -1,8 +1,8 @@
 import HexMath from './hex-math.js';
 import { cellKey } from './grid-topology.js';
 import { expandCellParts, getCellSideCutDepth, getSideOutwardNormal, oppositeSide } from './corner-seams.js';
+import { i18n } from './i18n.js';
 import { QUALITY_COLORS } from './print-report.js';
-import { snapAxis } from './image-snap.js';
 
 class WallPlanner {
     constructor(canvasId, gridManager, imageProcessor) {
@@ -23,10 +23,8 @@ class WallPlanner {
         this.startY = 0;
         this.hoveredCellKey = null;
         
-        // Tryb interakcji (siatka / przesuwanie zdjęć)
+        // Tryb interakcji (siatka / zdjęcia / grupy PNG)
         this.interactionMode = 'grid'; // 'grid' | 'image' | 'groups'
-        this.isDraggingImage = false;
-        this.draggedCell = null;
 
         this.renderRequested = false;
         this.renderTransform = null;
@@ -125,11 +123,24 @@ class WallPlanner {
 
     selectGridPoint(clientX, clientY) {
         const cell = this.getCellAtClientPoint(clientX, clientY, true);
-        if (cell?.edge !== undefined) this.gridEditor?.add(cell.q, cell.r);
-        else this.gridEditor?.setSelection(cell);
+        if (cell?.edge !== undefined) {
+            this.photoEditor?.close();
+            this.gridEditor?.add(cell.q, cell.r);
+        } else {
+            this.gridEditor?.setSelection(cell);
+            this.photoEditor?.select(cell);
+        }
+    }
+
+    selectPhotoCell(cell) {
+        this.selectedCellKey = cell ? cellKey(cell.q, cell.r) : null;
+        if (cell) document.getElementById('planner-live-status').textContent = i18n.t('selected_hex', { code: cell.label });
+        this.photoEditor?.select(cell);
+        this.canvas.dispatchEvent(new Event('tilefocus'));
     }
 
     handleCanvasKeydown(e) {
+        if (e.key === 'Escape' && this.photoEditor?.close()) { e.preventDefault(); return; }
         const active = this.getSelectedCell() ?? this.gridManager.getActiveCells()[0];
         if (this.selectionEditor?.keyboard(e, active)) { e.preventDefault(); return; }
         if (e.key === 'Escape') {
@@ -151,7 +162,11 @@ class WallPlanner {
         if (e.key === ' ' || e.key === 'Enter') {
             e.preventDefault();
             if (this.interactionMode === 'groups') this.panelController?.selectCell(current);
-            else if (this.interactionMode === 'grid') this.gridEditor?.setSelection(current);
+            else if (this.interactionMode === 'image') this.selectPhotoCell(current);
+            else {
+                this.gridEditor?.setSelection(current);
+                this.photoEditor?.select(current);
+            }
             return;
         }
 
@@ -218,11 +233,19 @@ class WallPlanner {
 
         // Mousedown / Touchstart
         this.canvas.addEventListener('pointerdown', e => {
-            if (this.selectionEditor?.pointerDown(e)) return;
+            if (!e.isPrimary || this.photoEditor?.drag) return;
+            this.photoEditor?.finishInput();
+            if (this.selectionEditor?.pointerDown(e)) {
+                this.photoEditor?.close();
+                return;
+            }
             if (e.pointerType === 'touch') {
                 e.preventDefault();
+                this.canvas.focus({ preventScroll: true });
                 this.canvas.setPointerCapture?.(e.pointerId);
                 if (this.interactionMode !== 'image') {
+                    const target = this.photoEditor?.target();
+                    if (target && this.getCellAtClientPoint(e.clientX, e.clientY) === target.cell && this.photoEditor.beginDrag(e)) return;
                     this.pendingTouch = { x: e.clientX, y: e.clientY, mode: this.interactionMode === 'groups' ? 'group' : 'select' };
                     return;
                 }
@@ -237,16 +260,18 @@ class WallPlanner {
             } else if (e.button === 0) {
                 if (this.interactionMode === 'grid') {
                     this.selectGridPoint(e.clientX, e.clientY);
+                    this.photoEditor?.beginDrag(e);
                     return;
                 }
                 const cell = this.getCellAtClientPoint(e.clientX, e.clientY);
-                
+
                 if (this.interactionMode === 'image') {
-                    this.beginImageDrag(e, cell);
-                } else if (this.interactionMode === 'groups') {
-                    if (cell) this.panelController?.selectCell(cell);
+                    if (cell || !this.photoEditor?.hitsPreview(e.clientX, e.clientY)) this.selectPhotoCell(cell);
+                    if (this.photoEditor?.beginDrag(e)) return;
+                } else if (cell) {
+                    this.panelController?.selectCell(cell);
                 }
-                if (e.pointerType === 'touch' && !this.isDraggingImage) {
+                if (e.pointerType === 'touch') {
                     this.pendingTouch = { x: e.clientX, y: e.clientY, mode: 'pan' };
                 }
             }
@@ -254,6 +279,7 @@ class WallPlanner {
 
         // Pointer movement handles mouse, pen and touch with the same coordinate path.
         this.canvas.addEventListener('pointermove', e => {
+            if (!e.isPrimary || this.photoEditor?.moveDrag(e)) return;
             if (this.selectionEditor?.pointerMove(e)) return;
             if (this.pendingTouch) {
                 const dx = e.clientX - this.pendingTouch.x;
@@ -277,37 +303,13 @@ class WallPlanner {
                 this.panX = e.clientX - this.startX;
                 this.panY = e.clientY - this.startY;
                 this.scheduleRender();
-            } else if (this.isDraggingImage) {
-                this.moveImageDrag(e);
             } else {
                 const cell = this.getCellAtClientPoint(e.clientX, e.clientY, this.interactionMode === 'grid');
                 const newKey = cell ? `${cell.q},${cell.r}` : null;
-
-                // Aktualizuj kursor myszy w trybie kadrowania
-                if (this.interactionMode === 'image') {
-                    const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-                    if (imageMode === 'single') {
-                        if (this.imageProcessor.activeImageId) {
-                            this.canvas.style.cursor = 'grab';
-                        } else {
-                            this.canvas.style.cursor = 'default';
-                        }
-                    } else if (imageMode === 'multi') {
-                        if (cell && cell.enabled && cell.imageId) {
-                            this.canvas.style.cursor = 'grab';
-                        } else {
-                            this.canvas.style.cursor = 'default';
-                        }
-                    } else if (imageMode === 'span') {
-                        if (cell && cell.enabled && cell.imageId) {
-                            this.canvas.style.cursor = 'grab';
-                        } else {
-                            this.canvas.style.cursor = 'default';
-                        }
-                    }
-                } else {
-                    this.canvas.style.cursor = 'default';
-                }
+                const target = this.photoEditor?.target();
+                const canGrab = target && this.photoEditor.canMove(target) &&
+                    (cell === target.cell || (!cell && this.interactionMode === 'image' && this.photoEditor.hitsPreview(e.clientX, e.clientY)));
+                this.canvas.style.cursor = canGrab ? 'grab' : '';
 
                 if (this.hoveredCellKey !== newKey) {
                     this.hoveredCellKey = newKey;
@@ -318,6 +320,7 @@ class WallPlanner {
 
         // Mouseup
         window.addEventListener('pointerup', e => {
+            if (!e.isPrimary) return;
             this.selectionEditor?.pointerUp(e);
             if (this.pendingTouch?.mode === 'select' && this.interactionMode === 'grid') {
                 this.selectGridPoint(this.pendingTouch.x, this.pendingTouch.y);
@@ -330,20 +333,12 @@ class WallPlanner {
                 this.isPanning = false;
                 this.canvas.style.cursor = 'default';
             }
-
-            if (this.isDraggingImage) {
-                this.finishImageDrag();
-                this.draggedCell = null;
-                this.canvas.style.cursor = this.interactionMode === 'image' ? 'grab' : 'default';
-            }
         });
         window.addEventListener('pointercancel', e => {
+            if (!e.isPrimary) return;
             this.selectionEditor?.pointerUp(e, true);
-            if (this.isDraggingImage) this.finishImageDrag();
             this.pendingTouch = null;
             this.isPanning = false;
-            this.isDraggingImage = false;
-            this.draggedCell = null;
             this.canvas.style.cursor = 'default';
         });
 
@@ -352,6 +347,7 @@ class WallPlanner {
         // Wheel (Zoom)
         this.canvas.addEventListener('wheel', e => {
             e.preventDefault();
+            if (this.photoEditor?.drag) return;
             const rect = this.canvas.getBoundingClientRect();
             const mouseX = e.clientX - rect.left;
             const mouseY = e.clientY - rect.top;
@@ -409,75 +405,10 @@ class WallPlanner {
         });
     }
 
-    beginImageDrag(event, cell) {
-        const mode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-        const grid = this.gridManager;
-        let drag;
-        if (mode === 'single') {
-            const id = this.imageProcessor.activeImageId;
-            if (!id || grid.hasLockedCells(id)) return;
-            drag = { mode, x: grid.config.singleImageOffsetX || 0, y: grid.config.singleImageOffsetY || 0 };
-        } else {
-            if (!cell?.cropRegion || !cell.imageId || cell.locked) return;
-            const images = mode === 'span' && cell.groupId ? grid.getActiveCells().filter(other => other.groupId === cell.groupId) : null;
-            if (images?.some(other => other.locked)) return;
-            drag = images ? { mode, images, x: cell.groupShiftX || 0, y: cell.groupShiftY || 0 } :
-                { mode: 'multi', x: cell.cropRegion.x, y: cell.cropRegion.y };
-        }
-        this.isDraggingImage = true;
-        this.draggedCell = cell;
-        this.cropDrag = { ...drag, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
-        this.canvas.style.cursor = 'grabbing';
-    }
-
-    moveImageDrag(event) {
-        const drag = this.cropDrag;
-        if (!drag || drag.pointerId !== event.pointerId) return;
-        const dx = (event.clientX - drag.startX) / this.zoom, dy = (event.clientY - drag.startY) / this.zoom;
-        const tolerance = this.selectionEditor?.snap.checked && !event.altKey ? 6 / this.zoom : 0;
-        const grid = this.gridManager;
-        const cell = this.draggedCell;
-        let guidance;
-        let bounds;
-        if (drag.mode === 'single') {
-            guidance = this.imageProcessor.recalculateSingleImageMapping(grid, { x: drag.x + dx, y: drag.y + dy, tolerance });
-            bounds = grid.getBoundingBoxMm();
-        } else if (drag.mode === 'span') {
-            guidance = this.imageProcessor.recalculateGroupImageMapping(grid, drag.images, cell.imageId,
-                cell.groupZoom || 1, drag.x + dx, drag.y + dy, tolerance);
-            bounds = grid.getBoundingBoxOfCells(drag.images);
-        } else {
-            const image = this.imageProcessor.getImage(cell.imageId);
-            if (!image) return;
-            const { width, height } = image.rotatedCanvas ?? image;
-            const nominal = HexMath.getHexDimensions(grid.config.hexSize, grid.config.orientation);
-            const crop = cell.cropRegion;
-            const scaleX = crop.w / nominal.width, scaleY = crop.h / nominal.height;
-            const x = snapAxis(drag.x - dx * scaleX, 0, Math.max(0, width - crop.w), tolerance * scaleX);
-            const y = snapAxis(drag.y - dy * scaleY, 0, Math.max(0, height - crop.h), tolerance * scaleY);
-            crop.x = x.position;
-            crop.y = y.position;
-            guidance = { x: x.guide, y: y.guide };
-            bounds = grid.getBoundingBoxOfCells([cell]);
-        }
-        if (guidance && drag.mode !== 'multi') {
-            guidance = Object.fromEntries(Object.entries(guidance).map(([axis, value]) => [axis, value === undefined ? value : 1 - value]));
-        }
-        this.imageGuides = guidance ? { ...guidance, bounds } : null;
-        this.scheduleRender();
-        this.canvas.dispatchEvent(new CustomEvent('gridchange'));
-    }
-
-    finishImageDrag() {
-        this.isDraggingImage = false;
-        this.cropDrag = null;
-        this.imageGuides = null;
-        this.scheduleRender();
-    }
-
-    drawImageGuides() {
-        if (!this.imageGuides) return;
-        const { bounds, x, y } = this.imageGuides;
+    drawImageGuides(guides) {
+        if (!guides) return;
+        const { bounds, x, y } = guides;
+        if (x === undefined && y === undefined) return;
         const a = this.worldToScreen(bounds.minX, bounds.minY);
         const b = this.worldToScreen(bounds.maxX, bounds.maxY);
         const ctx = this.ctx;
@@ -508,7 +439,7 @@ class WallPlanner {
         try {
             this.renderFrame();
             this.selectionEditor?.drawOverlay(this.ctx);
-            this.drawImageGuides();
+            this.drawImageGuides(this.photoEditor?.drag?.guides);
         } finally {
             this.renderTransform = null;
         }
@@ -520,55 +451,15 @@ class WallPlanner {
         // Narysuj tło (szara siatka pomocnicza w tle)
         this.drawBackgroundGrid();
 
-        // Narysuj pełny obraz w tle jeśli wybrano tryb jednej grafiki na całą ścianę i jesteśmy w trybie interakcji kadrowania
         const imageMode = document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
-        const imageId = this.imageProcessor.activeImageId;
-        const imageObj = imageId ? this.imageProcessor.getImage(imageId) : null;
-        if (imageMode === 'single' && imageObj && this.interactionMode === 'image' && this.gridManager.cells.size) {
-            const bbox = this.gridManager.getImageBounds();
-            const imgWidth = imageObj.rotatedCanvas ? imageObj.rotatedCanvas.width : imageObj.width;
-            const imgHeight = imageObj.rotatedCanvas ? imageObj.rotatedCanvas.height : imageObj.height;
-            const imgAspect = imgWidth / imgHeight;
-            const gridAspect = bbox.width / bbox.height;
-
-            let scale;
-            if (imgAspect > gridAspect) {
-                scale = imgHeight / bbox.height;
-            } else {
-                scale = imgWidth / bbox.width;
-            }
-
-            const zoomFactor = imageObj.zoom || this.gridManager.config.singleImageScale || 1.0;
-            const effectiveScale = scale / zoomFactor;
-
-            const gridWidthPx = bbox.width * effectiveScale;
-            const gridHeightPx = bbox.height * effectiveScale;
-
-            const offsetX = (imgWidth - gridWidthPx) / 2;
-            const offsetY = (imgHeight - gridHeightPx) / 2;
-
-            const shiftX = this.gridManager.config.singleImageOffsetX || 0;
-            const shiftY = this.gridManager.config.singleImageOffsetY || 0;
-
-            const screenPos = this.worldToScreen(
-                bbox.minX + shiftX - offsetX / effectiveScale,
-                bbox.minY + shiftY - offsetY / effectiveScale
-            );
-            const drawW = (imgWidth / effectiveScale) * this.zoom;
-            const drawH = (imgHeight / effectiveScale) * this.zoom;
-
-            const sourceElement = this.imageProcessor.getRotatedCanvasOrImage(imageObj);
-            this.ctx.save();
-            this.ctx.globalAlpha = 0.35; // Przyciemnione tło
-            this.ctx.drawImage(sourceElement, screenPos.x, screenPos.y, drawW, drawH);
-            this.ctx.restore();
-        }
-
         const { hexSize, orientation } = this.gridManager.config;
         const nominal = HexMath.getHexDimensions(hexSize, orientation);
+        const photo = this.photoEditor?.draw(this.ctx, nominal);
         const hoveredGroup = imageMode === 'span'
             ? this.gridManager.cells.get(this.hoveredCellKey)?.groupId : null;
-        for (const cell of this.gridManager.getActiveCells()) this.drawCell(cell, nominal, hoveredGroup);
+        for (const [key, cell] of this.gridManager.cells) {
+            if (cell.enabled) this.drawCell(photo?.draft?.cells.get(key) ?? cell, nominal, hoveredGroup, photo);
+        }
         this.drawCornerSeams();
         if (this.interactionMode === 'grid') this.drawNeighbors();
         this.panelController?.drawOverlay(this.ctx);
@@ -645,7 +536,7 @@ class WallPlanner {
         ctx.restore();
     }
 
-    drawCell(cell, nominal, hoveredGroup) {
+    drawCell(cell, nominal, hoveredGroup, photo) {
         const { hexSize, orientation, gap, stagger } = this.gridManager.config;
         const world = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
         const center = this.worldToScreen(world.x, world.y);
@@ -660,7 +551,9 @@ class WallPlanner {
         const ctx = this.ctx;
         const key = cellKey(cell.q, cell.r);
         const selected = this.interactionMode === 'grid' && this.selectedCellKey === key;
-        const highlighted = selected || this.hoveredCellKey === key || (hoveredGroup && cell.groupId === hoveredGroup);
+        const inPhoto = photo && (photo.key === key || (cell.imageId === photo.image.id &&
+            (photo.mode === 'single' || (photo.groupId && cell.groupId === photo.groupId))));
+        const highlighted = selected || photo?.key === key || this.hoveredCellKey === key || (hoveredGroup && cell.groupId === hoveredGroup);
         const image = this.imageProcessor.getImage(cell.imageId);
         const source = image ? this.imageProcessor.getRotatedCanvasOrImage(image) : null;
         const width = nominal.width * this.zoom;
@@ -690,6 +583,7 @@ class WallPlanner {
                 const crop = part.cropRegion;
                 ctx.save();
                 ctx.clip(path);
+                if (photo && !inPhoto) ctx.globalAlpha = 0.58;
                 if (crop) ctx.drawImage(source, crop.x, crop.y, crop.w, crop.h, drawX, drawY, width, height);
                 else ctx.drawImage(source, drawX, drawY, width, height);
                 ctx.restore();

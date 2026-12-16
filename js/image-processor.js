@@ -191,8 +191,6 @@ class ImageProcessor {
         let targetRotation = angle % 360;
         if (targetRotation < 0) targetRotation += 360;
 
-        imageObj.rotation = targetRotation;
-
         // Zaktualizuj buforowany obrócony canvas
         if (targetRotation === 0) {
             this.releaseRotatedCanvas(imageObj);
@@ -224,6 +222,7 @@ class ImageProcessor {
             imageObj.rotatedCanvas = canvas;
         }
 
+        imageObj.rotation = targetRotation;
         return imageObj;
     }
 

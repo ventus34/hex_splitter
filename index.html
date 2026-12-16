@@ -104,28 +104,6 @@
                                 <span class="image-name"></span>
                                 <span class="image-resolution"></span>
                             </div>
-                            <div class="image-item-control">
-                                <div class="image-item-control-row-container">
-                                    <div class="image-item-control-header">
-                                        <span class="control-label" data-i18n="image_rotation">Rotation:</span>
-                                        <div class="input-sync-container">
-                                            <input type="number" class="control-number-input rotation-number-input" min="0" max="360">
-                                            <span class="unit-suffix">°</span>
-                                        </div>
-                                    </div>
-                                    <input type="range" class="form-range image-rotation-slider" min="0" max="360" step="1">
-                                </div>
-                                <div class="image-item-control-row-container">
-                                    <div class="image-item-control-header">
-                                        <span class="control-label" data-i18n="image_zoom">Zoom:</span>
-                                        <div class="input-sync-container">
-                                            <input type="number" class="control-number-input zoom-number-input" min="100" max="500">
-                                            <span class="unit-suffix">%</span>
-                                        </div>
-                                    </div>
-                                    <input type="range" class="form-range image-zoom-slider" min="100" max="500" step="1">
-                                </div>
-                            </div>
                         </div>
                     </template>
                 </section>
@@ -164,16 +142,6 @@
                         <select id="select-main-image" class="form-select">
                             <option value="" data-i18n="select_image_placeholder">Select image...</option>
                         </select>
-                        <div id="single-image-zoom-group" class="form-group mt-3 hidden">
-                            <div class="form-group-header">
-                                <label for="single-image-zoom" data-i18n="image_zoom">Image zoom:</label>
-                                <div class="input-sync-container">
-                                    <input type="number" id="val-single-image-zoom" class="control-number-input" min="100" max="500" value="100">
-                                    <span class="unit-suffix">%</span>
-                                </div>
-                            </div>
-                            <input type="range" id="single-image-zoom" class="form-range" min="100" max="500" step="1" value="100">
-                        </div>
                     </div>
                 </section>
             </aside>
@@ -201,9 +169,9 @@
                             <svg class="icon-inline" viewBox="0 0 24 24" style="width:14px;height:14px;margin-right:4px;"><path fill="currentColor" d="M4 4h4v4H4V4m6 0h4v4h-4V4m6 0h4v4h-4V4M4 10h4v4H4v-4m6 0h4v4h-4v-4m6 0h4v4h-4v-4M4 16h4v4H4v-4m6 0h4v4h-4v-4m6 0h4v4h-4v-4Z"/></svg>
                             <span data-i18n="mode_grid">Grid</span>
                         </button>
-                        <button id="btn-mode-image" class="btn btn-sm" data-i18n-title="mode_image_title" title="Move and crop images in hexes">
+                        <button id="btn-mode-image" class="btn btn-sm" data-i18n-title="mode_image_title" title="Adjust photos on the board">
                             <svg class="icon-inline" viewBox="0 0 24 24" style="width:14px;height:14px;margin-right:4px;"><path fill="currentColor" d="M18 19H6c-.55 0-1-.45-1-1V6c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v12c0 .55-.45 1-1 1M6 3c-1.66 0-3 1.34-3 3v12c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V6c0-1.66-1.34-3-3-3H6m4.5 10.5 2.03 2.71L15.5 13l3 4H5.5l3.5-4.5 1.5 2Z"/></svg>
-                            <span data-i18n="mode_image">Move photo</span>
+                            <span data-i18n="mode_image">Photo</span>
                         </button>
                         <button id="btn-mode-groups" class="btn btn-sm" type="button" data-i18n-title="mode_groups_title" title="Select hexes for PNG groups">
                             <span data-i18n="mode_groups">PNG groups</span>
@@ -220,8 +188,35 @@
                 <div class="canvas-wrapper" id="canvas-wrapper">
                     <!-- The Interactive Canvas -->
                     <canvas id="planner-canvas" tabindex="0" role="application" aria-label="Wall planner grid" data-i18n-aria-label="planner_label" aria-describedby="planner-keyboard-help"></canvas>
-                    <span id="planner-keyboard-help" class="visually-hidden" data-i18n="grid_keyboard_help">Use the arrow keys to select a hex. Tab to its controls or press Delete to open removal confirmation.</span>
+                    <span id="planner-keyboard-help" class="visually-hidden" data-i18n="grid_keyboard_help">Use the arrow keys to select a hex and Enter to open its photo controls. Tab to the controls or press Delete in Grid mode to open removal confirmation.</span>
                     <span id="planner-live-status" class="visually-hidden" aria-live="polite"></span>
+                    <div id="planner-photo-tools" class="planner-photo-tools" role="group" aria-label="Photo controls" data-i18n-aria-label="photo_tools" hidden>
+                        <button id="planner-photo-move" class="btn btn-secondary btn-sm" type="button" title="Drag or use the arrow keys" data-i18n-title="photo_move_help" aria-describedby="planner-photo-move-help">
+                            <span class="photo-tool-symbol" aria-hidden="true">✥</span>
+                            <span data-i18n="photo_move">Move</span>
+                        </button>
+                        <span id="planner-photo-move-help" class="visually-hidden" data-i18n="photo_move_help">Drag or use the arrow keys</span>
+                        <div class="photo-stepper">
+                            <button class="btn btn-icon" type="button" data-photo-field="rotation" data-photo-step="-15" aria-label="Rotate left 15°" data-i18n-aria-label="photo_rotate_left" data-i18n-title="photo_rotate_left">↶</button>
+                            <label class="photo-value">
+                                <span class="visually-hidden" data-i18n="photo_rotation">Image rotation in degrees</span>
+                                <input id="planner-photo-rotation" class="control-number-input" type="number" min="0" max="360" step="1" value="0">
+                                <span class="unit-suffix" aria-hidden="true">°</span>
+                            </label>
+                            <button class="btn btn-icon" type="button" data-photo-field="rotation" data-photo-step="15" aria-label="Rotate right 15°" data-i18n-aria-label="photo_rotate_right" data-i18n-title="photo_rotate_right">↷</button>
+                        </div>
+                        <div class="photo-stepper">
+                            <button class="btn btn-icon" type="button" data-photo-field="zoom" data-photo-step="-10" aria-label="Zoom out on photo" data-i18n-aria-label="photo_zoom_out" data-i18n-title="photo_zoom_out">−</button>
+                            <label class="photo-value">
+                                <span class="visually-hidden" data-i18n="photo_zoom">Image zoom in percent</span>
+                                <input id="planner-photo-zoom" class="control-number-input" type="number" min="100" max="500" step="1" value="100">
+                                <span class="unit-suffix" aria-hidden="true">%</span>
+                            </label>
+                            <button class="btn btn-icon" type="button" data-photo-field="zoom" data-photo-step="10" aria-label="Zoom in on photo" data-i18n-aria-label="photo_zoom_in" data-i18n-title="photo_zoom_in">+</button>
+                        </div>
+                        <button id="planner-photo-close" class="btn btn-icon" type="button" aria-label="Close photo controls" data-i18n-aria-label="photo_close" data-i18n-title="photo_close">×</button>
+                        <span id="planner-photo-message" class="photo-tool-message" role="status" hidden></span>
+                    </div>
                 </div>
                 <div class="planner-options">
                     <button id="btn-multiselect" class="btn btn-secondary btn-sm" type="button" aria-pressed="false" data-i18n="edit_multi">Select multiple</button>

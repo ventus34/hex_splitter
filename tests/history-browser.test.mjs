@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
+import { openPhotoTools, plannerCellPosition, setPhotoValue } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const svg = Buffer.from(
@@ -144,13 +145,27 @@ test('rotation and zoom undo as separate edits and restore IndexedDB values', as
     await uploadImage();
     await setHistoryButtonsState(false, false);
 
-    await setNumber('.rotation-number-input', 90);
+    await openPhotoTools(page);
+    await setPhotoValue(page, 'rotation', 90);
     await waitForImageTransforms(90, 1);
     await setHistoryButtonsState(true, false);
 
-    await setNumber('.zoom-number-input', 200);
-    await waitForImageTransforms(90, 2);
+    await page.evaluate(async () => {
+        const { default: store } = await import('/js/project-store.js');
+        const updateZoom = store.updateZoom.bind(store);
+        const gate = new Promise(resolve => { window.__finishZoomWrite = resolve; });
+        store.updateZoom = async (...args) => {
+            window.__zoomWritePending = true;
+            await gate;
+            return updateZoom(...args);
+        };
+    });
+    await setPhotoValue(page, 'zoom', 200);
+    await page.waitForFunction(() => window.__zoomWritePending);
     await page.locator('#btn-undo').click();
+    await setHistoryButtonsState(false, false);
+    await page.evaluate(() => window.__finishZoomWrite());
+    await setHistoryButtonsState(true, true);
     await waitForImageTransforms(90, 1);
 
     await page.locator('#btn-undo').click();
@@ -167,16 +182,16 @@ test('rotation and zoom undo as separate edits and restore IndexedDB values', as
     );
 });
 
-test('zooming the wall synchronizes the library and saves the recalculated crop', async () => {
+test('zooming the wall from a hex saves the photo zoom and the recalculated crop', async () => {
     await uploadImage();
     const cropWidth = () => window.gridManager.getActiveCells()[0].cropRegion?.w;
     await page.waitForFunction(cropWidth);
     const originalWidth = await page.evaluate(cropWidth);
 
-    await page.locator('#val-single-image-zoom').fill('200');
+    await openPhotoTools(page);
+    await setPhotoValue(page, 'zoom', 200);
     await waitForImageTransforms(0, 2);
-    assert.equal(await page.locator('.zoom-number-input').inputValue(), '200');
-    assert.equal(await page.locator('#single-image-zoom').inputValue(), '200');
+    assert.equal(await page.locator('#planner-photo-zoom').inputValue(), '200');
     assert.equal(await page.evaluate(cropWidth), originalWidth / 2);
     await waitForAsyncPageCondition(page, async expectedWidth => {
         const { default: store } = await import('/js/project-store.js');
@@ -187,8 +202,8 @@ test('zooming the wall synchronizes the library and saves the recalculated crop'
     await page.locator('#btn-undo').click();
     await waitForImageTransforms(0, 1);
     assert.equal(await page.evaluate(cropWidth), originalWidth);
-    assert.equal(await page.locator('#val-single-image-zoom').inputValue(), '100');
-    assert.equal(await page.locator('.zoom-number-input').inputValue(), '100');
+    await openPhotoTools(page);
+    assert.equal(await page.locator('#planner-photo-zoom').inputValue(), '100');
 });
 
 test('adding or removing library images resets history without resurrecting deleted assets', async () => {
@@ -226,8 +241,9 @@ test('a continuous image positioning drag is a single undo and redo step', async
     const canvas = page.locator('#planner-canvas');
     const box = await canvas.boundingBox();
     assert.ok(box);
-    const startX = box.x + box.width / 2;
-    const startY = box.y + box.height / 2;
+    const point = await plannerCellPosition(page);
+    const startX = box.x + point.x;
+    const startY = box.y + point.y;
 
     const originalOffset = await page.evaluate(() => window.gridManager.config.singleImageOffsetX || 0);
     await page.mouse.move(startX, startY);
@@ -244,6 +260,96 @@ test('a continuous image positioning drag is a single undo and redo step', async
     await page.waitForFunction(value => (window.gridManager.config.singleImageOffsetX || 0) === value, originalOffset);
     await page.locator('#btn-redo').click();
     await page.waitForFunction(value => (window.gridManager.config.singleImageOffsetX || 0) === value, finalOffset);
+});
+
+test('a tile opens a translucent full-photo preview and keyboard nudging affects only its crop', async () => {
+    await page.locator('input[name="image-mode"][value="multi"]').locator('..').click();
+    await uploadImage();
+    const canvas = page.locator('#planner-canvas');
+    const imageCard = page.locator('.image-item');
+    for (const label of ['A1', 'A2']) {
+        await imageCard.dragTo(canvas, { targetPosition: await plannerCellPosition(page, label) });
+    }
+    await page.waitForFunction(() => window.gridManager.getActiveCells().filter(cell => cell.imageId).length === 2);
+
+    const readPixels = () => page.evaluate(async () => {
+        const { default: HexMath } = await import('/js/hex-math.js');
+        const { planner, gridManager: grid } = window;
+        const cell = grid.getActiveCells().find(item => item.label === 'A1');
+        const { hexSize, orientation, gap, stagger } = grid.config;
+        const center = HexMath.axialToPixel(cell.q, cell.r, hexSize, orientation, gap, stagger);
+        const size = HexMath.getHexDimensions(hexSize, orientation);
+        planner.render();
+        return [0, 0.62].map(fraction => {
+            const point = planner.worldToScreen(center.x + size.width * fraction, center.y + size.height * 0.2);
+            return [...planner.ctx.getImageData(Math.round(point.x), Math.round(point.y), 1, 1).data];
+        });
+    });
+    const tools = page.locator('#planner-photo-tools');
+    assert.ok(await tools.isHidden());
+    await openPhotoTools(page);
+    assert.equal(await imageCard.locator('input').count(), 0);
+    const [inside, outside] = await readPixels();
+    assert.deepEqual(inside, [238, 34, 34, 255]);
+    assert.ok(outside[0] > 170 && outside[3] > 50 && outside[3] < 160, `expected translucent artwork outside the hex, got ${outside}`);
+
+    const readCrops = () => page.evaluate(() => ['A1', 'A2'].map(label =>
+        window.gridManager.getActiveCells().find(item => item.label === label).cropRegion));
+    const original = await readCrops();
+    await page.locator('#planner-photo-move').press('ArrowRight');
+    const moved = await readCrops();
+    assert.ok(moved[0].x < original[0].x);
+    assert.deepEqual(moved[1], original[1]);
+    await page.locator('#planner-photo-move').press('Escape');
+    assert.ok(await tools.isHidden());
+    const [, closed] = await readPixels();
+    assert.ok(closed[3] < 50, `preview is still drawn after closing: ${closed}`);
+});
+
+test('a touch drag on the board controls moves a whole photo group and discards a cancelled gesture', async () => {
+    await context.close();
+    context = await browser.newContext({ viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true });
+    page = await context.newPage();
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.canEditProject?.());
+    await page.locator('input[name="image-mode"][value="span"]').locator('..').click();
+    await uploadImage();
+    for (const label of ['A1', 'A2']) {
+        await page.locator('.image-item').dragTo(page.locator('#planner-canvas'), {
+            targetPosition: await plannerCellPosition(page, label)
+        });
+    }
+    await page.waitForFunction(() => window.gridManager.getActiveCells().filter(cell => cell.groupId).length === 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => document.getElementById('planner-canvas').width === 390);
+
+    const canvas = await page.locator('#planner-canvas').boundingBox();
+    const selected = await plannerCellPosition(page);
+    await page.touchscreen.tap(canvas.x + selected.x, canvas.y + selected.y);
+    const tools = page.locator('#planner-photo-tools');
+    await tools.waitFor({ state: 'visible' });
+    const toolbar = await tools.boundingBox();
+    assert.ok(toolbar.x >= 0 && toolbar.x + toolbar.width <= 390);
+    await page.getByRole('button', { name: 'Zoom in on photo' }).tap();
+    await page.waitForFunction(() => window.gridManager.getActiveCells().filter(cell => cell.groupZoom === 1.1).length === 2);
+
+    const move = await page.locator('#planner-photo-move').boundingBox();
+    const session = await page.context().newCDPSession(page);
+    const x = Math.round(move.x + move.width / 2);
+    const y = Math.round(move.y + move.height / 2);
+    const drag = async type => {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 24, y }] });
+        await session.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
+    };
+    const shifts = () => page.evaluate(() => window.gridManager.getActiveCells().filter(cell => cell.groupId).map(cell => cell.groupShiftX));
+    assert.deepEqual(await shifts(), [0, 0]);
+    await drag('touchCancel');
+    assert.deepEqual(await shifts(), [0, 0]);
+    await drag('touchEnd');
+    const moved = await shifts();
+    assert.ok(moved[0] > 0);
+    assert.equal(moved[0], moved[1]);
 });
 
 test('clearing an empty project starts a fresh history', async () => {

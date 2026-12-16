@@ -3,25 +3,6 @@ import { loadImageBlob } from './image-processor.js';
 import ProjectStore from './project-store.js';
 import { parseBoundedNumber, PROJECT_LIMITS } from './project-validation.js';
 
-const ROTATION_INPUTS = '.rotation-number-input, .image-rotation-slider';
-const ZOOM_INPUTS = '.zoom-number-input, .image-zoom-slider';
-const zoomPercent = image => Math.round((image.zoom ?? 1) * 100);
-
-function bindNumberInputs(inputs, onInput) {
-    for (const input of inputs) {
-        input.addEventListener('input', () => {
-            const min = Number(input.min);
-            onInput(parseBoundedNumber(Number.parseInt(input.value, 10), min, min, Number(input.max)));
-        });
-    }
-}
-
-function setInputs(inputs, value) {
-    for (const input of inputs) {
-        if (input.value !== String(value)) input.value = String(value);
-    }
-}
-
 function updateResolution(item, image) {
     const { width, height } = image.rotatedCanvas ?? image;
     item.querySelector('.image-resolution').textContent = `${width}x${height} px`;
@@ -40,10 +21,6 @@ export default class ImageLibrary {
         this.template = document.getElementById('image-item-template');
         this.mainSelect = document.getElementById('select-main-image');
         this.mainWrapper = document.querySelector('.single-image-select-wrapper');
-        this.mainZoomGroup = document.getElementById('single-image-zoom-group');
-        this.mainZoomInputs = [
-            document.getElementById('single-image-zoom'), document.getElementById('val-single-image-zoom')
-        ];
         this.dropzone = document.getElementById('dropzone');
         const fileInput = document.getElementById('file-input');
 
@@ -82,7 +59,6 @@ export default class ImageLibrary {
         this.mainSelect.addEventListener('change', () => {
             this.setActive(this.mainSelect.value || null);
         });
-        bindNumberInputs(this.mainZoomInputs, value => this.changeZoom(this.processor.activeImageId, value));
         this.previousMode = this.mode;
     }
 
@@ -90,17 +66,12 @@ export default class ImageLibrary {
         return document.querySelector('input[name="image-mode"]:checked')?.value || 'single';
     }
 
-    get mainScale() {
-        return parseBoundedNumber(this.mainZoomInputs[0].value, 100, 20, 500) / 100;
-    }
-
     syncMode() {
         this.previousMode = this.mode;
         const single = this.mode === 'single';
         const image = this.processor.getImage(this.processor.activeImageId);
         this.mainWrapper.classList.toggle('hidden', !single);
-        this.mainZoomGroup.classList.toggle('hidden', !single || !image);
-        if (single && image) setInputs(this.mainZoomInputs, zoomPercent(image));
+        if (single && image) this.grid.config.singleImageScale = image.zoom ?? 1;
     }
 
     setActive(id) {
@@ -115,12 +86,6 @@ export default class ImageLibrary {
         this.syncMode();
         this.onChange();
         return true;
-    }
-
-    setMainScale(scale) {
-        const [slider, number] = this.mainZoomInputs;
-        slider.value = String(Math.round(scale * 100));
-        number.value = slider.value;
     }
 
     refresh({ autoSelect = false } = {}) {
@@ -152,7 +117,7 @@ export default class ImageLibrary {
     clear() {
         this.processor.clearAll();
         this.list.replaceChildren();
-        this.setMainScale(1);
+        this.grid.config.singleImageScale = 1;
         this.refresh();
     }
 
@@ -197,23 +162,12 @@ export default class ImageLibrary {
         item.draggable = this.canEdit();
         item.querySelector('img').src = image.src;
         item.querySelector('.image-name').textContent = image.name;
-        for (const label of item.querySelectorAll('[data-i18n]')) label.textContent = i18n.t(label.dataset.i18n);
         updateResolution(item, image);
-
-        const rotation = item.querySelectorAll(ROTATION_INPUTS);
-        const zoom = item.querySelectorAll(ZOOM_INPUTS);
-        setInputs(rotation, image.rotation ?? 0);
-        setInputs(zoom, zoomPercent(image));
-        bindNumberInputs(rotation, angle => this.changeRotation(image, item, rotation, angle));
-        bindNumberInputs(zoom, value => this.changeZoom(image.id, value, zoom));
 
         item.querySelector('.btn-remove-image').addEventListener('click', event => {
             event.stopPropagation();
             this.removeImage(image.id, item);
         });
-        const controls = item.querySelector('.image-item-control');
-        controls.addEventListener('mouseenter', () => { item.draggable = false; });
-        controls.addEventListener('mouseleave', () => { item.draggable = this.canEdit(); });
         item.addEventListener('dragstart', event => {
             if (!this.canEdit()) {
                 event.preventDefault();
@@ -247,58 +201,44 @@ export default class ImageLibrary {
         });
     }
 
-    changeRotation(image, item, inputs, angle) {
+    changeRotation(id, angle) {
         return this.runEdit(async () => {
-            if (!this.processor.getImage(image.id)) return;
+            const image = this.processor.getImage(id);
+            if (!image || this.grid.hasLockedCells(id)) return false;
             const previous = image.rotation ?? 0;
-            if (this.grid.hasLockedCells(image.id)) {
-                setInputs(inputs, previous);
-                alert(i18n.t('edit_locked'));
-                return;
-            }
-            setInputs(inputs, angle);
+            if (angle === previous) return true;
             try {
-                this.processor.rotateImage(image.id, angle);
-                await ProjectStore.updateRotation(image.id, angle);
+                this.processor.rotateImage(id, angle);
+                await ProjectStore.updateRotation(id, angle);
             } catch (error) {
-                this.processor.rotateImage(image.id, previous);
-                setInputs(inputs, previous);
+                if (image.rotation !== previous) this.processor.rotateImage(id, previous);
                 console.error('Nie udało się zapisać obrotu obrazu.', error);
-                return;
+                return false;
             }
-            updateResolution(item, image);
+            this.refreshResolution(image);
             this.remapImage(image);
             this.onChange();
+            return true;
         });
     }
 
-    changeZoom(id, percent, inputs = this.mainZoomInputs) {
+    changeZoom(id, zoom) {
         return this.runEdit(async () => {
             const image = this.processor.getImage(id);
-            if (!image) return;
-            if (this.grid.hasLockedCells(id)) {
-                setInputs(inputs, zoomPercent(image));
-                alert(i18n.t('edit_locked'));
-                return;
-            }
-            setInputs(inputs, percent);
-            const zoom = percent / 100;
+            if (!image || this.grid.hasLockedCells(id)) return false;
             try {
                 await ProjectStore.updateZoom(id, zoom);
             } catch (error) {
-                setInputs(inputs, zoomPercent(image));
                 console.error('Nie udało się zapisać powiększenia obrazu.', error);
-                return;
+                return false;
             }
             image.zoom = zoom;
-            const card = this.list.querySelector(`.image-item[data-id="${CSS.escape(id)}"]`);
-            if (card) setInputs(card.querySelectorAll(ZOOM_INPUTS), percent);
             if (this.mode === 'single' && id === this.processor.activeImageId) {
-                setInputs(this.mainZoomInputs, percent);
                 this.grid.config.singleImageScale = zoom;
             }
             this.remapImage(image, zoom);
             this.onChange();
+            return true;
         });
     }
 
@@ -309,7 +249,9 @@ export default class ImageLibrary {
                 break;
             case 'multi':
                 for (const cell of this.grid.getAllCells()) {
-                    if (cell.imageId === image.id) this.processor.calculateCellCoverCrop(cell, image, this.grid);
+                    if (cell.imageId === image.id) {
+                        this.processor.calculateCellCoverCrop(cell, image, this.grid, zoom === undefined ? null : cell.cropRegion);
+                    }
                 }
                 break;
             case 'span':
@@ -324,17 +266,18 @@ export default class ImageLibrary {
         }));
     }
 
+    refreshResolution(image) {
+        const item = this.list.querySelector(`.image-item[data-id="${CSS.escape(image.id)}"]`);
+        if (item) updateResolution(item, image);
+    }
+
     applyTransforms(transforms) {
         for (const { id, rotation, zoom } of transforms) {
             const image = this.processor.getImage(id);
             if (!image) continue;
             if ((image.rotation ?? 0) !== rotation) this.processor.rotateImage(id, rotation);
             image.zoom = zoom;
-            const item = this.list.querySelector(`.image-item[data-id="${CSS.escape(id)}"]`);
-            if (!item) continue;
-            setInputs(item.querySelectorAll(ROTATION_INPUTS), image.rotation ?? 0);
-            setInputs(item.querySelectorAll(ZOOM_INPUTS), zoomPercent(image));
-            updateResolution(item, image);
+            this.refreshResolution(image);
         }
     }
 

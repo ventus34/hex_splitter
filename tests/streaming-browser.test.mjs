@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
+import { openPhotoTools, setPhotoValue } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixtureSvg = Buffer.from(
@@ -530,7 +531,8 @@ test('project save can be cancelled while its database snapshot is pending', asy
 
 test('streamed .hexproj reimports with its image and transforms intact', async () => {
     await prepareImageGrid(1, 1);
-    await setNumber('.rotation-number-input', 90);
+    await openPhotoTools(page);
+    await setPhotoValue(page, 'rotation', 90);
     await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 90);
     await installPicker();
 
@@ -546,7 +548,7 @@ test('streamed .hexproj reimports with its image and transforms intact', async (
     assert.equal(manifest.images[0].mimeType, 'image/svg+xml');
     assert.ok(zip.file(manifest.images[0].filename));
 
-    await setNumber('.rotation-number-input', 0);
+    await setPhotoValue(page, 'rotation', 0);
     await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 0);
     await page.locator('#project-file-input').setInputFiles({
         name: 'streamed.hexproj',
@@ -554,7 +556,8 @@ test('streamed .hexproj reimports with its image and transforms intact', async (
         buffer: result.bytes
     });
     await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 90, undefined, { timeout: 10000 });
-    assert.equal(await page.locator('.rotation-number-input').inputValue(), '90');
+    await openPhotoTools(page);
+    assert.equal(await page.locator('#planner-photo-rotation').inputValue(), '90');
 
     await page.evaluate(() => {
         window.__downloads = [];

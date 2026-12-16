@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
+import { openPhotoTools, setPhotoValue } from './helpers/planner.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -113,7 +114,8 @@ async function importProject(name, bytes) {
 
 test('project save, browser reload, and import preserve image rotation', async () => {
   await uploadImage();
-  await setNumber('.rotation-number-input', 90);
+  await openPhotoTools(page);
+  await setPhotoValue(page, 'rotation', 90);
   await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 90);
   await captureDownloads();
 
@@ -126,11 +128,11 @@ test('project save, browser reload, and import preserve image rotation', async (
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.imageProcessor?.getAllImages().length === 1);
-  await assert.doesNotReject(page.locator('.rotation-number-input').waitFor());
-  assert.equal(await page.locator('.rotation-number-input').inputValue(), '90');
+  await openPhotoTools(page);
+  assert.equal(await page.locator('#planner-photo-rotation').inputValue(), '90');
   assert.equal(await page.locator('.image-resolution').textContent(), '20x40 px');
 
-  await setNumber('.rotation-number-input', 0);
+  await setPhotoValue(page, 'rotation', 0);
   await page.waitForFunction(() => window.imageProcessor.getAllImages()[0]?.rotation === 0);
   await importProject('saved.hexproj', saved.bytes);
   await page.waitForFunction(() => window.imageProcessor?.getAllImages().length === 1 && window.imageProcessor.getAllImages()[0]?.rotation === 90, undefined, { timeout: 8000 }).catch(async error => {
@@ -142,7 +144,8 @@ test('project save, browser reload, and import preserve image rotation', async (
     })).catch(() => null);
     throw new Error(`${error.message}; url=${page.url()}; dialogs=${JSON.stringify(dialogs)}; pageErrors=${JSON.stringify(pageErrors)}; consoleErrors=${JSON.stringify(consoleErrors)}; state=${JSON.stringify(state)}`);
   });
-  assert.equal(await page.locator('.rotation-number-input').inputValue(), '90');
+  await openPhotoTools(page);
+  assert.equal(await page.locator('#planner-photo-rotation').inputValue(), '90');
   assert.equal(await page.locator('.image-resolution').textContent(), '20x40 px');
 });
 

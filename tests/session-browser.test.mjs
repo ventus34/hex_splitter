@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { chromium } from 'playwright';
 import { createStaticServer } from '../server/static-server.js';
 import { waitForAsyncPageCondition } from './helpers/poll.js';
+import { plannerCellPosition } from './helpers/planner.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#e22"/></svg>');
@@ -268,12 +269,9 @@ test('takeover waits for image removal continuation before persisting the layout
         await first.locator('.image-item').waitFor();
         await first.locator('label.radio-card').nth(1).click();
         const imageId = await first.locator('.image-item').first().getAttribute('data-id');
-        await first.evaluate(id => {
-            const cell = window.gridManager.getAllCells()[0];
-            cell.imageId = id;
-            cell.cropRegion = { x: 1, y: 1, w: 12, h: 8 };
-            document.getElementById('planner-canvas').dispatchEvent(new CustomEvent('gridchange'));
-        }, imageId);
+        await first.locator('.image-item').dragTo(first.locator('#planner-canvas'), {
+            targetPosition: await plannerCellPosition(first)
+        });
         await waitForAsyncPageCondition(first, async id => {
             const { default: store } = await import('/js/project-store.js');
             const layout = await store.getLayout();
