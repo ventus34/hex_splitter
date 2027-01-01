@@ -15,7 +15,7 @@ export const PROJECT_LIMITS = Object.freeze({
     maxImageBytes: 50 * 1024 * 1024,
     maxImages: 625,
     maxImagePixels: 50_000_000,
-    maxTotalImagePixels: 150_000_000,
+    maxTotalImagePixels: 1_000_000_000,
     maxGridDimension: MAX_GRID_DIMENSION,
     maxCells: MAX_GRID_CELLS
 });

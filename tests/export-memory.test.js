@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import GridManager from '../js/grid-manager.js';
 import ImageProcessor from '../js/image-processor.js';
-import ExportManager from '../js/export-manager.js';
-import { PROJECT_LIMITS } from '../js/project-validation.js';
+import ExportManager, { MAX_SOURCE_PIXELS } from '../js/export-manager.js';
 import { i18n } from '../js/i18n.js';
 
 function setupEnv(t, { columns = 2, rows = 2 } = {}) {
@@ -97,7 +96,7 @@ test('createSnapshot + runExport lazily decodes and releases multi-image walls e
         });
         env.grid.assignImageToCell(q, 0, id, { x: 0, y: 0, w: 1000, h: 1000 });
     }
-    assert.ok(90_000_000 * 2 > PROJECT_LIMITS.maxTotalImagePixels);
+    assert.ok(90_000_000 * 2 > MAX_SOURCE_PIXELS);
 
     const activeDuringRender = [];
     const result = await env.exporter.runExport({
@@ -118,7 +117,7 @@ test('createSnapshot + runExport lazily decodes and releases multi-image walls e
     assert.equal(env.bitmaps.every(b => b.closed), true, 'all bitmaps released after export');
 });
 
-test('single image exceeding maxTotalImagePixels is still rejected', async t => {
+test('single image exceeding MAX_SOURCE_PIXELS is still rejected', async t => {
     const env = setupEnv(t, { columns: 1, rows: 1 });
     env.processor.images.set('huge', {
         id: 'huge',

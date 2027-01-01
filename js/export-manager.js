@@ -4,14 +4,13 @@ import { expandCellParts } from './corner-seams.js';
 import { openArchiveOutput } from './archive-output.js';
 import ZipWriter from './zip-writer.js';
 import { i18n } from './i18n.js';
-import { PROJECT_LIMITS } from './project-validation.js';
 import { validatePanelExport, resolveGroupCells } from './panel-groups.js';
 import { getPanelGeometry, getPanelRaster, panelFilename, renderPanelCanvas } from './panel-export.js';
 import { frameGroupFilename, framePlan, framePrintList } from './print-geometry.js';
 import { frame3mfEntries, render3mfEntry } from './frame-3mf.js';
 
 const MAX_EXPORT_BYTES = 256 * 1024 * 1024;
-const MAX_SOURCE_PIXELS = PROJECT_LIMITS.maxTotalImagePixels;
+export const MAX_SOURCE_PIXELS = 150_000_000;
 const yieldToUI = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function abortError(reason) {

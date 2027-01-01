@@ -103,4 +103,39 @@ validateProjectArchiveMetadata(schema3Archive, makeZip({ 'project.json': 1024 })
 assert.deepEqual(schema3Archive.layout.cells[0].shape, { kind: 'half', side: 0 });
 assert.deepEqual(schema3Archive.layout.cells[1].shape, { kind: 'cuts', depths: [43.301, 0, 0, 17.321, 0, 0] });
 
+const largeSet = {
+    schemaVersion: 4,
+    images: Array.from({ length: 4 }, (_, i) => ({
+        id: `img_${i}`, name: `large_${i}.png`, width: 7000, height: 7000,
+        filename: `images/img_${i}`
+    })),
+    layout: {
+        grid: { topology: 'explicit', columns: 2, rows: 2, hexSize: 100, gap: 2, orientation: 'flat-top', stagger: 'left' },
+        cells: [{ q: 0, r: 0, shape: { kind: 'full' }, imageId: 'img_0' }]
+    }
+};
+validateProjectArchiveMetadata(largeSet, makeZip({
+    'project.json': 1024,
+    'images/img_0': 1024,
+    'images/img_1': 1024,
+    'images/img_2': 1024,
+    'images/img_3': 1024
+}));
+
+const oversizedSet = {
+    schemaVersion: 4,
+    images: Array.from({ length: 21 }, (_, i) => ({
+        id: `img_${i}`, name: `large_${i}.png`, width: 7000, height: 7000,
+        filename: `images/img_${i}`
+    })),
+    layout: {
+        grid: { topology: 'explicit', columns: 1, rows: 1, hexSize: 100, gap: 2, orientation: 'flat-top', stagger: 'left' },
+        cells: [{ q: 0, r: 0, shape: { kind: 'full' } }]
+    }
+};
+assert.throws(() => validateProjectArchiveMetadata(oversizedSet, makeZip({
+    'project.json': 1024,
+    ...Object.fromEntries(oversizedSet.images.map(img => [img.filename, 1024]))
+})), /Łączna rozdzielczość/);
+
 console.log('Project validation tests passed.');
